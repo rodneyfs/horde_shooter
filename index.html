@@ -41,8 +41,8 @@
     <p>Eres la última guardiana del camino. Las hordas bajan del bosque y tu ballesta dispara sola.</p>
     <ul>
       <li>Arrastra (ratón o dedo) o usa ← → / A D para moverte.</li>
-      <li>Pasa por las <b>puertas</b> buenas para mejorar tus disparos y evita las rojas.</li>
-      <li>Derrota a todos los monstruos del nivel para avanzar.</li>
+      <li>En cada <b>puerta</b> elige el lado que más te conviene: compara las dos operaciones (por ejemplo ×2 o +3) antes de pasar.</li>
+      <li>Derrota a todos los monstruos del nivel para avanzar. Tus mejoras se conservan de un nivel al siguiente.</li>
     </ul>
     <button id="startBtn">Jugar</button>
   </div>
@@ -104,28 +104,37 @@
     jefe:     { hp: 90, speed: 0.55, r: 1.2, dmg: 60, color: [170, 40, 52],  eye: "#ffd400" },
   };
 
-  const GATE_GOOD = [
-    { label: "+1 Ballesta", apply: h => h.shooters++, good: true },
-    { label: "+30% Cadencia", apply: h => h.rate *= 1.3, good: true },
-    { label: "+1 Daño", apply: h => h.dmg += 1, good: true },
-    { label: "+25 Vida", apply: h => h.hp = Math.min(h.maxHp, h.hp + 25), good: true },
-    { label: "x2 Ballestas", apply: h => h.shooters = Math.min(12, h.shooters * 2), good: true, rare: true },
+  // Puertas didácticas: las dos opciones cambian la misma estadística con
+  // operaciones distintas (+2, x2, -1, ÷2...), para comparar cuál conviene más.
+  const STATS = {
+    shooters: { name: "Ballestas", min: 1, max: 10 },
+    dmg:      { name: "Daño",      min: 1, max: 99 },
+  };
+  const OPS_UP = [
+    { label: "+1", f: v => v + 1 }, { label: "+2", f: v => v + 2 }, { label: "+3", f: v => v + 3 },
+    { label: "x2", f: v => v * 2 },
   ];
-  const GATE_BAD = [
-    { label: "-1 Ballesta", apply: h => h.shooters = Math.max(1, h.shooters - 1), good: false },
-    { label: "-25% Cadencia", apply: h => h.rate = Math.max(1.5, h.rate * 0.75), good: false },
-    { label: "-20 Vida", apply: h => h.hp = Math.max(1, h.hp - 20), good: false },
+  const OPS_DOWN = [
+    { label: "-1", f: v => v - 1 }, { label: "-2", f: v => v - 2 }, { label: "÷2", f: v => Math.floor(v / 2) },
   ];
+  const GAP = 0.6;   // medio ancho del pilar central que separa las dos puertas
+  function gateValue(stat, op, v) {
+    const st = STATS[stat];
+    return Math.max(st.min, Math.min(st.max, op.f(v)));
+  }
 
   let state = "menu";   // menu | play | end
   let level = 1;
+  const BASE = { shooters: 1, rate: 4, dmg: 1 };
+  let carry = { ...BASE };
   let hero, monsters, bullets, decor, gates, particles, texts;
   let kills, target, spawned, spawnTimer, gateTimer, decorTimer, time, shake, travel;
 
   function newLevel() {
-    hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: 1, rate: 3, dmg: 1, cd: 0, hurt: 0, walk: 0 };
+    // las mejoras ganadas se conservan entre niveles; la vida se recupera
+    hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: carry.shooters, rate: carry.rate, dmg: carry.dmg, cd: 0, hurt: 0, walk: 0 };
     monsters = []; bullets = []; gates = []; particles = []; texts = [];
-    kills = 0; spawned = 0; spawnTimer = 1.5; gateTimer = 3; decorTimer = 0; time = 0; shake = 0; travel = 0;
+    kills = 0; spawned = 0; spawnTimer = 0.5; gateTimer = 2; decorTimer = 0; time = 0; shake = 0; travel = 0;
     target = 30 + level * 15;
     decor = [];
     // decoración inicial repartida por todo el camino
@@ -149,7 +158,7 @@
     else if (r < 0.45) type = "corredor";
     if (spawned === target - 1) type = "jefe";
     const base = MONSTERS[type];
-    const hpScale = 1 + (L - 1) * 0.35;
+    const hpScale = 1 + (L - 1) * 0.8;
     const hp = Math.ceil(base.hp * hpScale);
     monsters.push({
       type, x: rand(-ROAD_W + 0.6, ROAD_W - 0.6), z: FAR_Z - rand(0, 6),
@@ -160,13 +169,16 @@
   }
 
   function spawnGate() {
-    const goods = GATE_GOOD.filter(g => !g.rare || Math.random() < 0.35);
-    const a = pick(goods);
-    let b;
-    if (Math.random() < 0.55) b = pick(GATE_BAD);
-    else { do { b = pick(goods); } while (b === a); }
-    const left = Math.random() < 0.5;
-    gates.push({ z: FAR_Z, left: left ? a : b, right: left ? b : a, used: false, chosen: 0 });
+    const stat = Math.random() < 0.55 ? "shooters" : "dmg";
+    const v = hero[stat];
+    let a, b, tries = 0;
+    do {
+      a = pick(OPS_UP);
+      b = Math.random() < 0.5 ? pick(OPS_UP) : pick(OPS_DOWN);
+      tries++;
+    } while ((a === b || gateValue(stat, a, v) === gateValue(stat, b, v)) && tries < 30);
+    const swap = Math.random() < 0.5;
+    gates.push({ z: FAR_Z, stat, left: swap ? b : a, right: swap ? a : b, used: false, chosen: 0 });
   }
 
   // ---------- Entrada ----------
@@ -211,24 +223,36 @@
     if (spawned < target) {
       spawnTimer -= dt;
       if (spawnTimer <= 0) {
-        const group = Math.min(target - spawned, 1 + ((Math.random() * (2 + level)) | 0));
+        const group = Math.min(target - spawned, 1 + ((Math.random() * (2 + level * 0.6)) | 0));
         for (let i = 0; i < group; i++) spawnMonster();
-        spawnTimer = Math.max(0.5, 1.7 - level * 0.12) * rand(0.7, 1.3);
+        spawnTimer = Math.max(0.7, 1.7 - level * 0.08) * rand(0.7, 1.3);
       }
     }
 
     // Puertas
     gateTimer -= dt;
-    if (gateTimer <= 0 && spawned < target) { spawnGate(); gateTimer = rand(9, 12); }
+    if (gateTimer <= 0 && spawned < target) { spawnGate(); gateTimer = rand(6, 7.5); }
     for (const g of gates) {
       g.z -= SCROLL * dt;
+      // el pilar central no deja pasar por las dos puertas a la vez
+      if (!g.used && g.z < 2.5 && Math.abs(hero.x) < GAP + 0.15) {
+        const side = (hero.tx || hero.x || -1) < 0 ? -1 : 1;
+        hero.x = side * (GAP + 0.15);
+        if (Math.abs(hero.tx) < GAP + 0.15) hero.tx = hero.x;
+      }
       if (!g.used && g.z <= 0.2) {
         g.used = true;
-        const opt = hero.x < 0 ? g.left : g.right;
         g.chosen = hero.x < 0 ? -1 : 1;
-        opt.apply(hero);
-        addText(opt.label, hero.x, 0.5, opt.good ? "#7dff8a" : "#ff6b6b", 1.4, 26);
-        burst(hero.x, 0.5, opt.good ? [120, 255, 140] : [255, 90, 90], 18);
+        const op = g.chosen < 0 ? g.left : g.right, other = g.chosen < 0 ? g.right : g.left;
+        const before = hero[g.stat];
+        const got = gateValue(g.stat, op, before), alt = gateValue(g.stat, other, before);
+        hero[g.stat] = got;
+        const name = STATS[g.stat].name;
+        const shown = op.label.replace("x", "×");
+        addText(`${name}: ${before} ${shown} = ${got}`, hero.x, 0.5, got >= alt ? "#7dff8a" : "#ffb347", 2, 22);
+        if (got >= alt) addText("¡Buena elección!", hero.x, 2.5, "#7dff8a", 2, 26);
+        else addText(`Mejor era ${other.label.replace("x", "×")} = ${alt}`, hero.x, 2.5, "#ffb347", 2.4, 22);
+        burst(hero.x, 0.5, got >= alt ? [120, 255, 140] : [255, 170, 70], 18);
       }
     }
     gates = gates.filter(g => g.z > -3);
@@ -238,24 +262,26 @@
     if (hero.cd <= 0) {
       let tgt = null, best = 1e9;
       for (const m of monsters) {
-        if (m.z > 0.3 && m.z < 30 && m.hp > 0) {
+        if (m.z > 0.3 && m.z < 40 && m.hp > 0) {
           const d = m.z + Math.abs(m.x - hero.x) * 0.6;
           if (d < best) { best = d; tgt = m; }
         }
       }
-      if (tgt) {
-        hero.cd = 1 / hero.rate;
-        const n = hero.shooters;
-        for (let i = 0; i < n; i++) {
-          const off = (i - (n - 1) / 2);
-          const ox = hero.x + off * 0.22;
+      // dispara siempre, desde el primer segundo; si no hay objetivo, recto al frente
+      hero.cd = 1 / hero.rate;
+      const n = hero.shooters;
+      for (let i = 0; i < n; i++) {
+        const off = (i - (n - 1) / 2);
+        const ox = hero.x + off * 0.22;
+        let tx = hero.x + off * 0.35, tz = 30;
+        if (tgt) {
           const lead = tgt.z / 30;
-          const tx = tgt.x + off * 0.35;
-          const tz = Math.max(1, tgt.z - (tgt.speed + SCROLL) * lead);
-          const dx = tx - ox, dz = tz;
-          const len = Math.hypot(dx, dz) || 1;
-          bullets.push({ x: ox, z: 0.4, vx: dx / len * 30, vz: dz / len * 30, life: 1.8 });
+          tx = tgt.x + off * 0.35;
+          tz = Math.max(1, tgt.z - (tgt.speed + SCROLL) * lead);
         }
+        const dx = tx - ox, dz = tz;
+        const len = Math.hypot(dx, dz) || 1;
+        bullets.push({ x: ox, z: 0.4, vx: dx / len * 30, vz: dz / len * 30, life: 1.8 });
       }
     }
 
@@ -328,15 +354,16 @@
     const text = document.getElementById("endText");
     const btn = document.getElementById("endBtn");
     document.getElementById("endStats").textContent =
-      `Ballestas: ${hero.shooters} · Cadencia: ${hero.rate.toFixed(1)}/s · Daño: ${hero.dmg}`;
+      `Ballestas: ${hero.shooters} · Daño: ${hero.dmg}`;
     if (win) {
       title.textContent = `¡Nivel ${level} superado!`;
       text.textContent = `Derrotaste ${target} monstruos. La próxima horda será más grande y más dura.`;
       btn.textContent = "Siguiente nivel";
+      carry = { shooters: hero.shooters, rate: hero.rate, dmg: hero.dmg };
       level++;
     } else {
       title.textContent = "La horda te alcanzó";
-      text.textContent = `Derrotaste ${kills} de ${target} monstruos en el nivel ${level}.`;
+      text.textContent = `Derrotaste ${kills} de ${target} monstruos en el nivel ${level}. Reintentas con las mejoras con que empezaste este nivel.`;
       btn.textContent = "Reintentar";
     }
     document.getElementById("endScreen").classList.remove("hidden");
@@ -420,32 +447,37 @@
 
   function drawGate(g) {
     const yTop = 2.2;
+    const label = (txt, x, y, fs) => {
+      ctx.font = `bold ${fs}px Trebuchet MS, sans-serif`;
+      ctx.lineWidth = fs * 0.18; ctx.strokeStyle = "rgba(0,0,0,0.7)";
+      ctx.strokeText(txt, x, y); ctx.fillStyle = "#fff"; ctx.fillText(txt, x, y);
+    };
     for (const side of [-1, 1]) {
-      const opt = side < 0 ? g.left : g.right;
-      const x0 = side < 0 ? -ROAD_W : 0.05, x1 = side < 0 ? -0.05 : ROAD_W;
+      const op = side < 0 ? g.left : g.right;
+      const x0 = side < 0 ? -ROAD_W : GAP, x1 = side < 0 ? -GAP : ROAD_W;
       const pl = proj(x0, g.z), pr = proj(x1, g.z);
       const h = yTop * pl.s;
-      const dim = g.used && g.chosen !== side;
-      const col = opt.good ? "rgba(70,160,255," : "rgba(235,70,70,";
-      ctx.fillStyle = col + (dim ? 0.12 : 0.38) + ")";
+      const picked = g.used && g.chosen === side;
+      ctx.fillStyle = g.used ? (picked ? "rgba(120,230,140,0.4)" : "rgba(70,140,210,0.1)") : "rgba(70,150,235,0.38)";
       ctx.fillRect(pl.x, pl.y - h, pr.x - pl.x, h);
-      ctx.strokeStyle = opt.good ? "#bfe3ff" : "#ffc2c2"; ctx.lineWidth = Math.max(1, pl.s * 0.08);
+      ctx.strokeStyle = "#cfe8ff"; ctx.lineWidth = Math.max(1, pl.s * 0.08);
       ctx.strokeRect(pl.x, pl.y - h, pr.x - pl.x, h);
-      // postes
-      ctx.fillStyle = "#e9e2cf";
-      ctx.fillRect(pl.x - pl.s * 0.1, pl.y - h, pl.s * 0.2, h);
-      ctx.fillRect(pr.x - pl.s * 0.1, pr.y - h, pl.s * 0.2, h);
-      // texto
       if (!g.used) {
-        const fs = Math.max(8, pl.s * 0.5);
-        ctx.font = `bold ${fs}px Trebuchet MS, sans-serif`;
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.lineWidth = fs * 0.18; ctx.strokeStyle = "rgba(0,0,0,0.7)";
-        const tx = (pl.x + pr.x) / 2, ty = pl.y - h * 0.55;
-        ctx.strokeText(opt.label, tx, ty);
-        ctx.fillStyle = "#fff"; ctx.fillText(opt.label, tx, ty);
+        const tx = (pl.x + pr.x) / 2;
+        label(STATS[g.stat].name, tx, pl.y - h * 0.75, Math.max(7, pl.s * 0.34));
+        label(op.label.replace("x", "×"), tx, pl.y - h * 0.38, Math.max(10, pl.s * 0.85));
       }
     }
+    // pilar central de piedra
+    const cl = proj(-GAP, g.z), cr = proj(GAP, g.z), h = (yTop + 0.4) * cl.s;
+    ctx.fillStyle = "#9c968a"; ctx.fillRect(cl.x, cl.y - h, cr.x - cl.x, h);
+    ctx.fillStyle = "#c2bcae"; ctx.fillRect(cl.x - cl.s * 0.1, cl.y - h - cl.s * 0.2, cr.x - cl.x + cl.s * 0.2, cl.s * 0.3);
+    // postes exteriores
+    const ol = proj(-ROAD_W, g.z), or = proj(ROAD_W, g.z);
+    ctx.fillStyle = "#e9e2cf";
+    ctx.fillRect(ol.x - ol.s * 0.12, ol.y - h, ol.s * 0.24, h);
+    ctx.fillRect(or.x - or.s * 0.12, or.y - h, or.s * 0.24, h);
   }
 
   function drawMonster(m) {
@@ -563,10 +595,10 @@
 
     // estadísticas
     ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.font = "bold 14px Trebuchet MS, sans-serif";
-    const lines = [`Ballestas: ${hero.shooters}`, `Cadencia: ${hero.rate.toFixed(1)}/s`, `Daño: ${hero.dmg}`, `Vida: ${Math.ceil(hero.hp)}`];
-    ctx.fillStyle = "rgba(10,15,25,0.55)"; ctx.fillRect(10, H - 92, 132, 82);
+    const lines = [`Ballestas: ${hero.shooters}`, `Daño: ${hero.dmg}`, `Vida: ${Math.ceil(hero.hp)}`];
+    ctx.fillStyle = "rgba(10,15,25,0.55)"; ctx.fillRect(10, H - 73, 132, 63);
     ctx.fillStyle = "#f1ead8";
-    lines.forEach((l, i) => ctx.fillText(l, 18, H - 86 + i * 19));
+    lines.forEach((l, i) => ctx.fillText(l, 18, H - 67 + i * 19));
   }
 
   function drawTexts() {
@@ -629,10 +661,10 @@
 
   // conservar el nivel alcanzado si la página se recarga por una nueva versión
   const hot = window.claude && window.claude.hot;
-  if (hot) hot.snapshot(() => ({ level }));
-  const boot = d => { if (d && d.level > 1) level = d.level | 0; newLevel(); requestAnimationFrame(loop); };
+  if (hot) hot.snapshot(() => ({ level, carry }));
+  const boot = d => { if (d && d.level > 1) { level = d.level | 0; if (d.carry) carry = d.carry; } newLevel(); requestAnimationFrame(loop); };
   if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data || {});
-  window.__game = { get state() { return state; }, get kills() { return kills; }, get hero() { return hero; }, update: dt => update(dt), render };
+  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, start() { newLevel(); state = "play"; }, update: dt => update(dt), render };
 })();
 </script>
 </body>
