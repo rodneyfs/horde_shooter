@@ -9,4 +9,5 @@ Abre `index.html` en cualquier navegador.
 - Arrastra con el ratón o el dedo, o usa ← → / A D, para moverte.
 - Pasa por la puerta que más te convenga.
 - Derrota todos los monstruos del nivel para pasar al siguiente. Al final de cada nivel aparece un jefe.
-- Las mejoras de las puertas se conservan entre niveles (máximo 8 ballestas y 12 disparos por segundo); si pierdes, reintentas con las mejoras con que empezaste el nivel.
+- Cada puerta tiene dos lados que cambian la misma estadística (Ballestas o Daño) con operaciones distintas: +1, +2, +3, ×2, -1, -2 o ÷2. Un pilar en el centro obliga a elegir uno. Al pasar, el juego muestra la cuenta y si había una opción mejor.
+- Las mejoras se conservan entre niveles (máximo 10 ballestas); si pierdes, reintentas con las mejoras con que empezaste el nivel.
