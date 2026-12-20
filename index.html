@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Senda de la Horda</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #10141c; font-family: "Trebuchet MS", system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  .overlay {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(8, 12, 20, 0.62); z-index: 10;
+  }
+  .overlay.hidden { display: none; }
+  .panel {
+    background: linear-gradient(#2b3447, #1b2232); color: #f1ead8; border: 3px solid #c9a45c;
+    border-radius: 16px; padding: 28px 32px; max-width: 420px; width: calc(100% - 40px); text-align: center;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+  }
+  .panel h1 { font-size: 34px; color: #ffd77a; letter-spacing: 1px; margin-bottom: 8px; text-shadow: 0 3px 0 #6b4a12; }
+  .panel h2 { font-size: 26px; color: #ffd77a; margin-bottom: 10px; }
+  .panel p { font-size: 16px; line-height: 1.45; margin: 8px 0; color: #d8d2c2; }
+  .panel ul { text-align: left; margin: 12px 0 4px 18px; font-size: 15px; line-height: 1.5; color: #d8d2c2; }
+  .panel button {
+    margin-top: 18px; font: inherit; font-size: 20px; font-weight: bold; color: #2a1a00; cursor: pointer;
+    background: linear-gradient(#ffe08a, #e0a83a); border: none; border-radius: 10px; padding: 12px 34px;
+    box-shadow: 0 4px 0 #8a5d14;
+  }
+  .panel button:active { transform: translateY(3px); box-shadow: 0 1px 0 #8a5d14; }
+  .stats { font-size: 15px; color: #bfe3ff; margin-top: 6px; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div class="overlay" id="startScreen">
+  <div class="panel">
+    <h1>Senda de la Horda</h1>
+    <p>Eres la última guardiana del camino. Las hordas bajan del bosque y tu ballesta dispara sola.</p>
+    <ul>
+      <li>Arrastra (ratón o dedo) o usa ← → / A D para moverte.</li>
+      <li>Pasa por las <b>puertas</b> buenas para mejorar tus disparos y evita las rojas.</li>
+      <li>Derrota a todos los monstruos del nivel para avanzar.</li>
+    </ul>
+    <button id="startBtn">Jugar</button>
+  </div>
+</div>
+
+<div class="overlay hidden" id="endScreen">
+  <div class="panel">
+    <h2 id="endTitle">¡Nivel superado!</h2>
+    <p id="endText"></p>
+    <div class="stats" id="endStats"></div>
+    <button id="endBtn">Siguiente nivel</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---------- Configuración básica ----------
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const ROAD_W = 4;          // medio ancho del camino (unidades de mundo)
+  const DEPTH = 13;          // factor de perspectiva
+  const FAR_Z = 44;          // distancia máxima visible
+  const SCROLL = 2.6;        // velocidad a la que avanza la heroína
+  const FOG = [150, 182, 205];
+
+  let W = 0, H = 0, DPR = 1, horizonY = 0, heroY = 0, unitPx = 0;
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = W * DPR; canvas.height = H * DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    horizonY = H * 0.02;
+    heroY = H * 0.80;
+    unitPx = Math.min(W * 0.72, H * 0.5) / (ROAD_W * 2);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  // Proyección de mundo (x, z) a pantalla
+  function proj(x, z) {
+    const k = DEPTH / (z + DEPTH);
+    return { x: W / 2 + x * unitPx * k, y: horizonY + (heroY - horizonY) * k, s: unitPx * k };
+  }
+  function fogMix(rgb, z) {
+    const f = Math.max(0, Math.min(1, (z - 14) / (FAR_Z - 14))) * 0.7;
+    return `rgb(${(rgb[0] + (FOG[0] - rgb[0]) * f) | 0},${(rgb[1] + (FOG[1] - rgb[1]) * f) | 0},${(rgb[2] + (FOG[2] - rgb[2]) * f) | 0})`;
+  }
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const pick = arr => arr[(Math.random() * arr.length) | 0];
+
+  // ---------- Estado del juego ----------
+  const MONSTERS = {
+    trasgo:   { hp: 3,  speed: 1.3, r: 0.5, dmg: 8,  color: [92, 160, 72],  eye: "#ffef7a" },
+    corredor: { hp: 2,  speed: 2.6, r: 0.42, dmg: 6,  color: [214, 128, 52], eye: "#fff" },
+    bruto:    { hp: 14, speed: 0.75, r: 0.8, dmg: 22, color: [128, 84, 168], eye: "#ff8a8a" },
+    jefe:     { hp: 90, speed: 0.55, r: 1.2, dmg: 60, color: [170, 40, 52],  eye: "#ffd400" },
+  };
+
+  const GATE_GOOD = [
+    { label: "+1 Ballesta", apply: h => h.shooters++, good: true },
+    { label: "+30% Cadencia", apply: h => h.rate *= 1.3, good: true },
+    { label: "+1 Daño", apply: h => h.dmg += 1, good: true },
+    { label: "+25 Vida", apply: h => h.hp = Math.min(h.maxHp, h.hp + 25), good: true },
+    { label: "x2 Ballestas", apply: h => h.shooters = Math.min(12, h.shooters * 2), good: true, rare: true },
+  ];
+  const GATE_BAD = [
+    { label: "-1 Ballesta", apply: h => h.shooters = Math.max(1, h.shooters - 1), good: false },
+    { label: "-25% Cadencia", apply: h => h.rate = Math.max(1.5, h.rate * 0.75), good: false },
+    { label: "-20 Vida", apply: h => h.hp = Math.max(1, h.hp - 20), good: false },
+  ];
+
+  let state = "menu";   // menu | play | end
+  let level = 1;
+  let hero, monsters, bullets, decor, gates, particles, texts;
+  let kills, target, spawned, spawnTimer, gateTimer, decorTimer, time, shake, travel;
+
+  function newLevel() {
+    hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: 1, rate: 3, dmg: 1, cd: 0, hurt: 0, walk: 0 };
+    monsters = []; bullets = []; gates = []; particles = []; texts = [];
+    kills = 0; spawned = 0; spawnTimer = 1.5; gateTimer = 3; decorTimer = 0; time = 0; shake = 0; travel = 0;
+    target = 30 + level * 15;
+    decor = [];
+    // decoración inicial repartida por todo el camino
+    for (let z = -3; z < FAR_Z; z += 0.6) spawnDecor(z);
+  }
+
+  function spawnDecor(z) {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const r = Math.random();
+    if (r < 0.55) decor.push({ kind: "tree", x: side * rand(ROAD_W + 0.8, ROAD_W + 9), z, s: rand(0.8, 1.5) });
+    else if (r < 0.75) decor.push({ kind: "rock", x: side * rand(ROAD_W + 0.4, ROAD_W + 6), z, s: rand(0.4, 1.1) });
+    else if (r < 0.82) decor.push({ kind: "pillar", x: side * rand(ROAD_W + 0.5, ROAD_W + 2), z, s: rand(0.9, 1.2), broken: Math.random() < 0.5 });
+    else decor.push({ kind: "pebble", x: rand(-ROAD_W + 0.3, ROAD_W - 0.3), z, s: rand(0.08, 0.2) });
+  }
+
+  function spawnMonster() {
+    const L = level;
+    let type = "trasgo";
+    const r = Math.random();
+    if (L >= 2 && r < 0.12 + L * 0.02) type = "bruto";
+    else if (r < 0.45) type = "corredor";
+    if (spawned === target - 1) type = "jefe";
+    const base = MONSTERS[type];
+    const hpScale = 1 + (L - 1) * 0.35;
+    const hp = Math.ceil(base.hp * hpScale);
+    monsters.push({
+      type, x: rand(-ROAD_W + 0.6, ROAD_W - 0.6), z: FAR_Z - rand(0, 6),
+      hp, maxHp: hp, speed: base.speed * rand(0.9, 1.15), r: base.r, dmg: base.dmg,
+      color: base.color, eye: base.eye, phase: Math.random() * 6, flash: 0,
+    });
+    spawned++;
+  }
+
+  function spawnGate() {
+    const goods = GATE_GOOD.filter(g => !g.rare || Math.random() < 0.35);
+    const a = pick(goods);
+    let b;
+    if (Math.random() < 0.55) b = pick(GATE_BAD);
+    else { do { b = pick(goods); } while (b === a); }
+    const left = Math.random() < 0.5;
+    gates.push({ z: FAR_Z, left: left ? a : b, right: left ? b : a, used: false, chosen: 0 });
+  }
+
+  // ---------- Entrada ----------
+  const keys = {};
+  window.addEventListener("keydown", e => { keys[e.key.toLowerCase()] = true; });
+  window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
+  let dragging = false, dragStartX = 0, dragHeroX = 0;
+  canvas.addEventListener("pointerdown", e => {
+    dragging = true; dragStartX = e.clientX; dragHeroX = hero ? hero.tx : 0;
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", e => {
+    if (!dragging || !hero) return;
+    hero.tx = dragHeroX + (e.clientX - dragStartX) / unitPx * 1.2;
+  });
+  const endDrag = () => { dragging = false; };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+
+  // ---------- Lógica ----------
+  function update(dt) {
+    time += dt;
+    travel += SCROLL * dt;
+
+    // Movimiento de la heroína
+    const kd = (keys["arrowleft"] || keys["a"] ? -1 : 0) + (keys["arrowright"] || keys["d"] ? 1 : 0);
+    if (kd) hero.tx += kd * 9 * dt;
+    hero.tx = Math.max(-ROAD_W + 0.5, Math.min(ROAD_W - 0.5, hero.tx));
+    const prevX = hero.x;
+    hero.x += (hero.tx - hero.x) * Math.min(1, dt * 14);
+    hero.walk += dt * (8 + Math.abs(hero.x - prevX) * 60);
+    hero.hurt = Math.max(0, hero.hurt - dt);
+    shake = Math.max(0, shake - dt * 3);
+
+    // Decoración y camino
+    decorTimer -= dt;
+    while (decorTimer <= 0) { spawnDecor(FAR_Z + rand(0, 1)); decorTimer += 0.6 / SCROLL; }
+    for (const d of decor) d.z -= SCROLL * dt;
+    decor = decor.filter(d => d.z > -4);
+
+    // Generación de monstruos
+    if (spawned < target) {
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) {
+        const group = Math.min(target - spawned, 1 + ((Math.random() * (2 + level)) | 0));
+        for (let i = 0; i < group; i++) spawnMonster();
+        spawnTimer = Math.max(0.5, 1.7 - level * 0.12) * rand(0.7, 1.3);
+      }
+    }
+
+    // Puertas
+    gateTimer -= dt;
+    if (gateTimer <= 0 && spawned < target) { spawnGate(); gateTimer = rand(9, 12); }
+    for (const g of gates) {
+      g.z -= SCROLL * dt;
+      if (!g.used && g.z <= 0.2) {
+        g.used = true;
+        const opt = hero.x < 0 ? g.left : g.right;
+        g.chosen = hero.x < 0 ? -1 : 1;
+        opt.apply(hero);
+        addText(opt.label, hero.x, 0.5, opt.good ? "#7dff8a" : "#ff6b6b", 1.4, 26);
+        burst(hero.x, 0.5, opt.good ? [120, 255, 140] : [255, 90, 90], 18);
+      }
+    }
+    gates = gates.filter(g => g.z > -3);
+
+    // Disparo automático
+    hero.cd -= dt;
+    if (hero.cd <= 0) {
+      let tgt = null, best = 1e9;
+      for (const m of monsters) {
+        if (m.z > 0.3 && m.z < 30 && m.hp > 0) {
+          const d = m.z + Math.abs(m.x - hero.x) * 0.6;
+          if (d < best) { best = d; tgt = m; }
+        }
+      }
+      if (tgt) {
+        hero.cd = 1 / hero.rate;
+        const n = hero.shooters;
+        for (let i = 0; i < n; i++) {
+          const off = (i - (n - 1) / 2);
+          const ox = hero.x + off * 0.22;
+          const lead = tgt.z / 30;
+          const tx = tgt.x + off * 0.35;
+          const tz = Math.max(1, tgt.z - (tgt.speed + SCROLL) * lead);
+          const dx = tx - ox, dz = tz;
+          const len = Math.hypot(dx, dz) || 1;
+          bullets.push({ x: ox, z: 0.4, vx: dx / len * 30, vz: dz / len * 30, life: 1.8 });
+        }
+      }
+    }
+
+    // Balas
+    for (const b of bullets) {
+      b.x += b.vx * dt; b.z += b.vz * dt; b.life -= dt;
+      for (const m of monsters) {
+        if (m.hp <= 0) continue;
+        if (Math.abs(m.z - b.z) < 0.5 + m.r * 0.4 && Math.abs(m.x - b.x) < m.r + 0.1) {
+          m.hp -= hero.dmg; m.flash = 0.08; b.life = 0;
+          addText(String(hero.dmg), m.x, m.z, "#fff", 0.6, 16);
+          if (m.hp <= 0) killMonster(m);
+          break;
+        }
+      }
+    }
+    bullets = bullets.filter(b => b.life > 0 && b.z < FAR_Z && Math.abs(b.x) < ROAD_W + 3);
+
+    // Monstruos
+    for (const m of monsters) {
+      if (m.hp <= 0) continue;
+      m.flash = Math.max(0, m.flash - dt);
+      m.z -= (m.speed + SCROLL * 0.35) * dt;
+      // se acercan a la heroína cuando están cerca
+      if (m.z < 14) m.x += Math.sign(hero.x - m.x) * Math.min(Math.abs(hero.x - m.x), dt * m.speed * 0.9);
+      // pequeña repulsión entre monstruos
+      for (const o of monsters) {
+        if (o === m || o.hp <= 0) continue;
+        const dx = m.x - o.x, dz = m.z - o.z, d = Math.hypot(dx, dz), min = m.r + o.r;
+        if (d > 0 && d < min) { m.x += dx / d * (min - d) * 0.3; m.z += dz / d * (min - d) * 0.15; }
+      }
+      m.x = Math.max(-ROAD_W + 0.3, Math.min(ROAD_W - 0.3, m.x));
+      if (m.z < 0.6) {
+        if (Math.abs(m.x - hero.x) < m.r + 0.4 || m.z < -0.8) {
+          hero.hp -= m.dmg; hero.hurt = 0.3; shake = 1;
+          addText("-" + m.dmg, hero.x, 0.4, "#ff6b6b", 1, 22);
+          burst(m.x, m.z, m.color, 14);
+          m.hp = 0; kills++;
+        }
+      }
+    }
+    monsters = monsters.filter(m => m.hp > 0);
+
+    // Partículas y textos
+    for (const p of particles) { p.x += p.vx * dt; p.z += p.vz * dt; p.h += p.vh * dt; p.vh -= 14 * dt; p.life -= dt; if (p.h < 0) { p.h = 0; p.vh *= -0.3; } }
+    particles = particles.filter(p => p.life > 0);
+    for (const t of texts) { t.life -= dt; t.rise += dt * 1.6; }
+    texts = texts.filter(t => t.life > 0);
+
+    // Fin de nivel
+    if (hero.hp <= 0) { hero.hp = 0; finish(false); }
+    else if (kills >= target) finish(true);
+  }
+
+  function killMonster(m) {
+    kills++;
+    burst(m.x, m.z, m.color, m.type === "jefe" ? 50 : 12);
+    if (m.type === "jefe") { shake = 1.2; addText("¡JEFE DERROTADO!", m.x, m.z, "#ffd77a", 1.8, 30); }
+  }
+  function burst(x, z, color, n) {
+    for (let i = 0; i < n; i++) {
+      particles.push({ x, z, h: rand(0.2, 0.8), vx: rand(-3, 3), vz: rand(-3, 3), vh: rand(2, 7), life: rand(0.4, 0.9), color });
+    }
+  }
+  function addText(str, x, z, color, life, size) { texts.push({ str, x, z, color, life, max: life, size, rise: 0 }); }
+
+  function finish(win) {
+    state = "end";
+    const title = document.getElementById("endTitle");
+    const text = document.getElementById("endText");
+    const btn = document.getElementById("endBtn");
+    document.getElementById("endStats").textContent =
+      `Ballestas: ${hero.shooters} · Cadencia: ${hero.rate.toFixed(1)}/s · Daño: ${hero.dmg}`;
+    if (win) {
+      title.textContent = `¡Nivel ${level} superado!`;
+      text.textContent = `Derrotaste ${target} monstruos. La próxima horda será más grande y más dura.`;
+      btn.textContent = "Siguiente nivel";
+      level++;
+    } else {
+      title.textContent = "La horda te alcanzó";
+      text.textContent = `Derrotaste ${kills} de ${target} monstruos en el nivel ${level}.`;
+      btn.textContent = "Reintentar";
+    }
+    document.getElementById("endScreen").classList.remove("hidden");
+  }
+
+  // ---------- Dibujo ----------
+  function drawWorld() {
+    // cielo / niebla
+    const sky = ctx.createLinearGradient(0, 0, 0, horizonY + 40);
+    sky.addColorStop(0, "#5f8fb8"); sky.addColorStop(1, `rgb(${FOG.join(",")})`);
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, W, horizonY + 40);
+
+    // hierba
+    const grass = ctx.createLinearGradient(0, horizonY, 0, H);
+    grass.addColorStop(0, `rgb(${FOG.join(",")})`);
+    grass.addColorStop(0.18, "#5d8f4a");
+    grass.addColorStop(1, "#3f7236");
+    ctx.fillStyle = grass; ctx.fillRect(0, horizonY, W, H - horizonY);
+
+    // camino de tierra
+    const a = proj(-ROAD_W, FAR_Z), b = proj(ROAD_W, FAR_Z), c = proj(ROAD_W, -3), d = proj(-ROAD_W, -3);
+    const road = ctx.createLinearGradient(0, a.y, 0, H);
+    road.addColorStop(0, fogMix([170, 140, 95], FAR_Z));
+    road.addColorStop(0.25, "#a9875a");
+    road.addColorStop(1, "#b8935f");
+    ctx.fillStyle = road;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.fill();
+
+    // bordes del camino
+    ctx.strokeStyle = "rgba(70,55,30,0.35)"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(d.x, d.y); ctx.moveTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.stroke();
+
+    // marcas de rodadas que se desplazan
+    ctx.fillStyle = "rgba(120,92,55,0.35)";
+    for (let i = 0; i < 40; i++) {
+      const z = ((i * 2 - travel) % 80 + 80) % 80 - 3;
+      if (z > FAR_Z) continue;
+      for (const lx of [-1.6, 1.6]) {
+        const p1 = proj(lx - 0.12, z), p2 = proj(lx + 0.12, z), p3 = proj(lx + 0.12, z + 1), p4 = proj(lx - 0.12, z + 1);
+        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.lineTo(p4.x, p4.y); ctx.fill();
+      }
+    }
+  }
+
+  function drawShadow(p, r) {
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
+    ctx.beginPath(); ctx.ellipse(p.x, p.y, r * p.s, r * p.s * 0.35, 0, 0, Math.PI * 2); ctx.fill();
+  }
+
+  function drawDecor(dc) {
+    const p = proj(dc.x, dc.z), s = p.s * dc.s;
+    if (dc.kind === "tree") {
+      drawShadow(p, 0.9 * dc.s);
+      ctx.fillStyle = fogMix([90, 62, 40], dc.z);
+      ctx.fillRect(p.x - s * 0.12, p.y - s * 0.7, s * 0.24, s * 0.7);
+      const cols = [[34, 86, 52], [42, 102, 60], [52, 120, 70]];
+      for (let i = 0; i < 3; i++) {
+        ctx.fillStyle = fogMix(cols[i], dc.z);
+        const base = p.y - s * (0.5 + i * 0.75), w = s * (1.0 - i * 0.22);
+        ctx.beginPath(); ctx.moveTo(p.x - w, base); ctx.lineTo(p.x + w, base); ctx.lineTo(p.x, base - s * 1.3); ctx.fill();
+      }
+    } else if (dc.kind === "rock") {
+      drawShadow(p, 0.9 * dc.s);
+      ctx.fillStyle = fogMix([128, 132, 138], dc.z);
+      ctx.beginPath(); ctx.ellipse(p.x, p.y - s * 0.3, s * 0.8, s * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = fogMix([160, 164, 170], dc.z);
+      ctx.beginPath(); ctx.ellipse(p.x - s * 0.2, p.y - s * 0.45, s * 0.4, s * 0.25, 0, 0, Math.PI * 2); ctx.fill();
+    } else if (dc.kind === "pillar") {
+      drawShadow(p, 0.6 * dc.s);
+      const h = dc.broken ? 1.6 : 2.6;
+      ctx.fillStyle = fogMix([150, 150, 140], dc.z);
+      ctx.fillRect(p.x - s * 0.25, p.y - s * h, s * 0.5, s * h);
+      ctx.fillStyle = fogMix([185, 185, 172], dc.z);
+      ctx.fillRect(p.x - s * 0.35, p.y - s * 0.2, s * 0.7, s * 0.2);
+      if (!dc.broken) ctx.fillRect(p.x - s * 0.38, p.y - s * h - s * 0.2, s * 0.76, s * 0.25);
+    } else {
+      ctx.fillStyle = fogMix([140, 135, 120], dc.z);
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, s * 1.2, s * 0.6, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function drawGate(g) {
+    const yTop = 2.2;
+    for (const side of [-1, 1]) {
+      const opt = side < 0 ? g.left : g.right;
+      const x0 = side < 0 ? -ROAD_W : 0.05, x1 = side < 0 ? -0.05 : ROAD_W;
+      const pl = proj(x0, g.z), pr = proj(x1, g.z);
+      const h = yTop * pl.s;
+      const dim = g.used && g.chosen !== side;
+      const col = opt.good ? "rgba(70,160,255," : "rgba(235,70,70,";
+      ctx.fillStyle = col + (dim ? 0.12 : 0.38) + ")";
+      ctx.fillRect(pl.x, pl.y - h, pr.x - pl.x, h);
+      ctx.strokeStyle = opt.good ? "#bfe3ff" : "#ffc2c2"; ctx.lineWidth = Math.max(1, pl.s * 0.08);
+      ctx.strokeRect(pl.x, pl.y - h, pr.x - pl.x, h);
+      // postes
+      ctx.fillStyle = "#e9e2cf";
+      ctx.fillRect(pl.x - pl.s * 0.1, pl.y - h, pl.s * 0.2, h);
+      ctx.fillRect(pr.x - pl.s * 0.1, pr.y - h, pl.s * 0.2, h);
+      // texto
+      if (!g.used) {
+        const fs = Math.max(8, pl.s * 0.5);
+        ctx.font = `bold ${fs}px Trebuchet MS, sans-serif`;
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.lineWidth = fs * 0.18; ctx.strokeStyle = "rgba(0,0,0,0.7)";
+        const tx = (pl.x + pr.x) / 2, ty = pl.y - h * 0.55;
+        ctx.strokeText(opt.label, tx, ty);
+        ctx.fillStyle = "#fff"; ctx.fillText(opt.label, tx, ty);
+      }
+    }
+  }
+
+  function drawMonster(m) {
+    const p = proj(m.x, m.z), s = p.s * m.r * 1.35;
+    drawShadow(p, m.r);
+    const bob = Math.abs(Math.sin(time * 8 + m.phase)) * s * 0.25;
+    const step = Math.sin(time * 10 + m.phase);
+    const body = m.flash > 0 ? "#fff" : fogMix(m.color, m.z);
+    const dark = fogMix(m.color.map(c => c * 0.6), m.z);
+    // piernas
+    ctx.fillStyle = dark;
+    ctx.fillRect(p.x - s * 0.45, p.y - s * 0.55 + step * s * 0.1, s * 0.3, s * 0.55);
+    ctx.fillRect(p.x + s * 0.15, p.y - s * 0.55 - step * s * 0.1, s * 0.3, s * 0.55);
+    // cuerpo
+    const cy = p.y - s * 1.2 - bob;
+    ctx.fillStyle = body;
+    ctx.beginPath(); ctx.ellipse(p.x, cy, s * 0.85, s * 0.8, 0, 0, Math.PI * 2); ctx.fill();
+    // cuernos
+    ctx.fillStyle = fogMix([235, 225, 200], m.z);
+    for (const sd of [-1, 1]) {
+      ctx.beginPath(); ctx.moveTo(p.x + sd * s * 0.45, cy - s * 0.55); ctx.lineTo(p.x + sd * s * 0.75, cy - s * 1.15); ctx.lineTo(p.x + sd * s * 0.2, cy - s * 0.7); ctx.fill();
+    }
+    // brazos
+    ctx.fillStyle = dark;
+    ctx.fillRect(p.x - s * 1.05, cy - s * 0.1 - step * s * 0.15, s * 0.3, s * 0.6);
+    ctx.fillRect(p.x + s * 0.75, cy - s * 0.1 + step * s * 0.15, s * 0.3, s * 0.6);
+    // ojos
+    ctx.fillStyle = m.eye;
+    ctx.beginPath(); ctx.arc(p.x - s * 0.3, cy - s * 0.15, s * 0.18, 0, Math.PI * 2); ctx.arc(p.x + s * 0.3, cy - s * 0.15, s * 0.18, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#1a1010";
+    ctx.beginPath(); ctx.arc(p.x - s * 0.3, cy - s * 0.1, s * 0.08, 0, Math.PI * 2); ctx.arc(p.x + s * 0.3, cy - s * 0.1, s * 0.08, 0, Math.PI * 2); ctx.fill();
+    // boca
+    ctx.strokeStyle = "#1a1010"; ctx.lineWidth = Math.max(1, s * 0.07);
+    ctx.beginPath(); ctx.moveTo(p.x - s * 0.3, cy + s * 0.3); ctx.lineTo(p.x - s * 0.1, cy + s * 0.2); ctx.lineTo(p.x + s * 0.1, cy + s * 0.3); ctx.lineTo(p.x + s * 0.3, cy + s * 0.2); ctx.stroke();
+    // barra de vida
+    if (m.hp < m.maxHp) {
+      const bw = s * 1.6, by = cy - s * 1.35;
+      ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(p.x - bw / 2, by, bw, Math.max(2, s * 0.14));
+      ctx.fillStyle = "#ff5050"; ctx.fillRect(p.x - bw / 2, by, bw * (m.hp / m.maxHp), Math.max(2, s * 0.14));
+    }
+  }
+
+  function drawHero() {
+    const p = proj(hero.x, 0), s = p.s * 0.6;
+    drawShadow(p, 0.55);
+    const step = Math.sin(hero.walk);
+    const hurt = hero.hurt > 0 && Math.floor(hero.hurt * 30) % 2 === 0;
+    // piernas
+    ctx.fillStyle = "#3b2c22";
+    ctx.fillRect(p.x - s * 0.35, p.y - s * 0.9 + step * s * 0.12, s * 0.28, s * 0.9);
+    ctx.fillRect(p.x + s * 0.07, p.y - s * 0.9 - step * s * 0.12, s * 0.28, s * 0.9);
+    // capa
+    ctx.fillStyle = hurt ? "#fff" : "#8a2333";
+    ctx.beginPath(); ctx.moveTo(p.x - s * 0.55, p.y - s * 2.1); ctx.lineTo(p.x + s * 0.55, p.y - s * 2.1); ctx.lineTo(p.x + s * 0.7 + step * s * 0.08, p.y - s * 0.7); ctx.lineTo(p.x - s * 0.7 - step * s * 0.08, p.y - s * 0.7); ctx.fill();
+    // torso
+    ctx.fillStyle = hurt ? "#fff" : "#2f6fb5";
+    ctx.fillRect(p.x - s * 0.45, p.y - s * 2.1, s * 0.9, s * 1.25);
+    ctx.fillStyle = "#c9a45c"; ctx.fillRect(p.x - s * 0.45, p.y - s * 1.1, s * 0.9, s * 0.15);
+    // cabeza (vista de espaldas)
+    ctx.fillStyle = "#f0c9a0";
+    ctx.beginPath(); ctx.arc(p.x, p.y - s * 2.45, s * 0.38, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#e3a63b";
+    ctx.beginPath(); ctx.arc(p.x, p.y - s * 2.52, s * 0.38, Math.PI * 0.9, Math.PI * 2.1); ctx.fill();
+    ctx.fillRect(p.x - s * 0.12, p.y - s * 2.4, s * 0.24, s * 0.55);
+    // ballesta en alto
+    ctx.fillStyle = "#6b4a2a";
+    ctx.fillRect(p.x + s * 0.4, p.y - s * 2.6, s * 0.16, s * 0.9);
+    ctx.strokeStyle = "#ddd"; ctx.lineWidth = Math.max(1, s * 0.08);
+    ctx.beginPath(); ctx.arc(p.x + s * 0.48, p.y - s * 2.55, s * 0.4, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+    // vida
+    const bw = s * 1.8, by = p.y - s * 3.3;
+    ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(p.x - bw / 2 - 1, by - 1, bw + 2, s * 0.22 + 2);
+    ctx.fillStyle = hero.hp > 35 ? "#57d65a" : "#ff6040";
+    ctx.fillRect(p.x - bw / 2, by, bw * (hero.hp / hero.maxHp), s * 0.22);
+    // indicador de ballestas
+    if (hero.shooters > 1) {
+      ctx.font = `bold ${Math.max(11, s * 0.5)}px Trebuchet MS, sans-serif`;
+      ctx.textAlign = "center"; ctx.textBaseline = "bottom"; ctx.fillStyle = "#fff";
+      ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 3;
+      ctx.strokeText("x" + hero.shooters, p.x, by - 3); ctx.fillText("x" + hero.shooters, p.x, by - 3);
+    }
+  }
+
+  function drawBullet(b) {
+    const p = proj(b.x, b.z), q = proj(b.x - b.vx * 0.02, b.z - b.vz * 0.02);
+    const h = 1.1;
+    ctx.strokeStyle = "#ffcf5a"; ctx.lineWidth = Math.max(1.5, p.s * 0.12); ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(q.x, q.y - h * q.s); ctx.lineTo(p.x, p.y - h * p.s); ctx.stroke();
+    ctx.fillStyle = "rgba(255,240,180,0.9)";
+    ctx.beginPath(); ctx.arc(p.x, p.y - h * p.s, Math.max(1.5, p.s * 0.09), 0, Math.PI * 2); ctx.fill();
+  }
+
+  function drawParticle(pt) {
+    const p = proj(pt.x, pt.z);
+    ctx.globalAlpha = Math.min(1, pt.life * 2);
+    ctx.fillStyle = `rgb(${pt.color.join(",")})`;
+    const r = Math.max(1.5, p.s * 0.12);
+    ctx.fillRect(p.x - r / 2, p.y - pt.h * p.s - r / 2, r, r);
+    ctx.globalAlpha = 1;
+  }
+
+  function drawHUD() {
+    // barra superior: "Derrota N monstruos"
+    const bw = Math.min(W * 0.7, 360), bx = (W - bw) / 2, by = 30, bh = 22;
+    ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+    ctx.font = "bold 15px Trebuchet MS, sans-serif";
+    ctx.fillStyle = "#fff"; ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 3;
+    const label = `Nivel ${level} · ¡Derrota ${target} monstruos!`;
+    ctx.strokeText(label, W / 2, by - 3); ctx.fillText(label, W / 2, by - 3);
+    ctx.fillStyle = "rgba(20,10,10,0.75)"; ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = "#d8402f"; ctx.fillRect(bx, by, bw * (kills / target), bh);
+    ctx.strokeStyle = "#c9a45c"; ctx.lineWidth = 2; ctx.strokeRect(bx, by, bw, bh);
+    ctx.textBaseline = "middle"; ctx.font = "bold 16px Trebuchet MS, sans-serif"; ctx.fillStyle = "#fff";
+    ctx.fillText(String(target - kills), W / 2, by + bh / 2 + 1);
+
+    // estadísticas
+    ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.font = "bold 14px Trebuchet MS, sans-serif";
+    const lines = [`Ballestas: ${hero.shooters}`, `Cadencia: ${hero.rate.toFixed(1)}/s`, `Daño: ${hero.dmg}`, `Vida: ${Math.ceil(hero.hp)}`];
+    ctx.fillStyle = "rgba(10,15,25,0.55)"; ctx.fillRect(10, H - 92, 132, 82);
+    ctx.fillStyle = "#f1ead8";
+    lines.forEach((l, i) => ctx.fillText(l, 18, H - 86 + i * 19));
+  }
+
+  function drawTexts() {
+    for (const t of texts) {
+      const p = proj(t.x, t.z);
+      ctx.globalAlpha = Math.min(1, t.life / t.max * 2);
+      ctx.font = `bold ${t.size}px Trebuchet MS, sans-serif`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const y = p.y - p.s * 1.8 - t.rise * 30;
+      ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.7)";
+      ctx.strokeText(t.str, p.x, y); ctx.fillStyle = t.color; ctx.fillText(t.str, p.x, y);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function render() {
+    ctx.save();
+    if (shake > 0) ctx.translate(rand(-1, 1) * shake * 6, rand(-1, 1) * shake * 6);
+    drawWorld();
+    if (hero) {
+      // ordenar todo por profundidad (de lejos a cerca)
+      const items = [];
+      for (const d of decor) if (d.z < FAR_Z) items.push({ z: d.z, f: () => drawDecor(d), flat: d.kind === "pebble" });
+      for (const g of gates) items.push({ z: g.z, f: () => drawGate(g) });
+      for (const m of monsters) items.push({ z: m.z, f: () => drawMonster(m) });
+      for (const b of bullets) items.push({ z: b.z, f: () => drawBullet(b) });
+      for (const pt of particles) items.push({ z: pt.z, f: () => drawParticle(pt) });
+      items.push({ z: 0, f: drawHero });
+      items.sort((a, b) => (b.flat - a.flat) || (b.z - a.z));
+      for (const it of items) it.f();
+      drawTexts();
+      // velo de niebla cerca del horizonte
+      const fog = ctx.createLinearGradient(0, horizonY, 0, horizonY + H * 0.12);
+      fog.addColorStop(0, `rgba(${FOG.join(",")},0.9)`); fog.addColorStop(1, `rgba(${FOG.join(",")},0)`);
+      ctx.fillStyle = fog; ctx.fillRect(0, horizonY - 2, W, H * 0.12);
+      if (state !== "menu") drawHUD();
+    }
+    ctx.restore();
+  }
+
+  // ---------- Bucle ----------
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (state === "play") update(dt);
+    else if (hero) { time += dt; }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  document.getElementById("startBtn").addEventListener("click", () => {
+    document.getElementById("startScreen").classList.add("hidden");
+    newLevel(); state = "play";
+  });
+  document.getElementById("endBtn").addEventListener("click", () => {
+    document.getElementById("endScreen").classList.add("hidden");
+    newLevel(); state = "play";
+  });
+
+  newLevel();   // escena de fondo en el menú
+  requestAnimationFrame(loop);
+  window.__game = { get state() { return state; }, get kills() { return kills; }, get hero() { return hero; }, update: dt => update(dt), render };
+})();
+</script>
+</body>
+</html>
