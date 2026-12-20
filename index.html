@@ -43,7 +43,7 @@
       <li>Arrastra (ratón o dedo) o usa ← → / A D para moverte.</li>
       <li>En cada <b>puerta</b> elige el lado que más te conviene: compara las dos operaciones (por ejemplo ×2 o +3) antes de pasar.</li>
       <li>Derrota a todos los monstruos del nivel para avanzar.</li>
-      <li>Pulsa la <b>barra espaciadora</b> (o el botón «Disparar») para empezar a disparar.</li>
+      <li>Mantén pulsada la <b>barra espaciadora</b> (o el botón «Disparar») para disparar. Las flechas van siempre de frente: colócate delante de los monstruos.</li>
     </ul>
     <button id="startBtn">Jugar</button>
   </div>
@@ -128,18 +128,19 @@
   let level = 1;
   const BASE = { shooters: 1, rate: 4, dmg: 1 };
   let carry = { ...BASE };
-  let firing = false;      // se activa al pulsar la barra espaciadora
-  const DIFF = { levelHp: 0.08, k: 0.7 };
+  // Solo se dispara mientras se mantiene ESPACIO (o el botón táctil).
+  let spaceHeld = false, touchFire = null, queuedShot = false, everFired = false;
+  const DIFF = { levelHp: 0.04, k: 0.55 };
   let hero, monsters, bullets, decor, gates, particles, texts;
   let kills, target, spawned, spawnTimer, gateTimer, decorTimer, time, shake, travel;
 
   function newLevel() {
     // cada nivel empieza con la ballesta básica: hay que mejorarla eligiendo bien las puertas
-    firing = false;
+    spaceHeld = false; touchFire = null; queuedShot = false;
     hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: carry.shooters, rate: carry.rate, dmg: carry.dmg, ideal: { shooters: carry.shooters, dmg: carry.dmg }, cd: 0, hurt: 0, walk: 0 };
     monsters = []; bullets = []; gates = []; particles = []; texts = [];
     kills = 0; spawned = 0; spawnTimer = 0.5; gateTimer = 2; decorTimer = 0; time = 0; shake = 0; travel = 0;
-    target = 30 + level * 10;
+    target = 40 + level * 15;
     decor = [];
     // decoración inicial repartida por todo el camino
     for (let z = -3; z < FAR_Z; z += 0.6) spawnDecor(z);
@@ -192,12 +193,21 @@
   const keys = {};
   window.addEventListener("keydown", e => {
     keys[e.key.toLowerCase()] = true;
-    if (e.code === "Space") { e.preventDefault(); if (state === "play") firing = true; }
+    if (e.code === "Space") {
+      e.preventDefault();
+      if (state === "play" && !e.repeat) { spaceHeld = true; queuedShot = true; }
+    }
   });
-  window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
+  window.addEventListener("keyup", e => {
+    keys[e.key.toLowerCase()] = false;
+    if (e.code === "Space") spaceHeld = false;
+  });
+  window.addEventListener("blur", () => { spaceHeld = false; touchFire = null; });
   let dragging = false, dragStartX = 0, dragHeroX = 0;
   canvas.addEventListener("pointerdown", e => {
-    if (state === "play" && !firing && inFireButton(e.clientX, e.clientY)) { firing = true; return; }
+    if (state === "play" && inFireButton(e.clientX, e.clientY)) {
+      touchFire = e.pointerId; queuedShot = true; canvas.setPointerCapture(e.pointerId); return;
+    }
     dragging = true; dragStartX = e.clientX; dragHeroX = hero ? hero.tx : 0;
     canvas.setPointerCapture(e.pointerId);
   });
@@ -205,12 +215,12 @@
     if (!dragging || !hero) return;
     hero.tx = dragHeroX + (e.clientX - dragStartX) / unitPx * 1.2;
   });
-  const endDrag = () => { dragging = false; };
+  const endDrag = e => { if (e.pointerId === touchFire) touchFire = null; else dragging = false; };
   canvas.addEventListener("pointerup", endDrag);
   canvas.addEventListener("pointercancel", endDrag);
 
-  // botón táctil para empezar a disparar (para quien no tiene teclado)
-  function fireButtonRect() { const w = 170, h = 54; return { x: W / 2 - w / 2, y: H * 0.52, w, h }; }
+  // botón táctil para disparar (para quien no tiene teclado): se mantiene pulsado
+  function fireButtonRect() { const w = 120, h = 64; return { x: W - w - 14, y: H - h - 14, w, h }; }
   function inFireButton(x, y) { const r = fireButtonRect(); return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 
   // ---------- Lógica ----------
@@ -238,7 +248,7 @@
     if (spawned < target) {
       spawnTimer -= dt;
       if (spawnTimer <= 0) {
-        const group = Math.min(target - spawned, 1 + ((Math.random() * (2 + Math.min(level, 6) * 0.3)) | 0));
+        const group = Math.min(target - spawned, 1 + ((Math.random() * (3 + Math.min(level, 6) * 0.3)) | 0));
         for (let i = 0; i < group; i++) spawnMonster();
         spawnTimer = Math.max(1.0, 1.6 - level * 0.05) * rand(0.7, 1.3);
       }
@@ -246,7 +256,7 @@
 
     // Puertas
     gateTimer -= dt;
-    if (gateTimer <= 0 && spawned < target) { spawnGate(); gateTimer = rand(6, 7.5); }
+    if (gateTimer <= 0 && spawned < target) { spawnGate(); gateTimer = rand(10, 12); }
     for (const g of gates) {
       g.z -= SCROLL * dt;
       // el pilar central no deja pasar por las dos puertas a la vez
@@ -274,31 +284,17 @@
     }
     gates = gates.filter(g => g.z > -3);
 
-    // Disparo automático
+    // Disparo: siempre recto al frente, solo con ESPACIO (o el botón) pulsado.
+    // Un toque suelta un disparo; mantenerlo dispara a la cadencia de la ballesta.
     hero.cd -= dt;
-    if (firing && hero.cd <= 0) {
-      let tgt = null, best = 1e9;
-      for (const m of monsters) {
-        if (m.z > 0.3 && m.z < 40 && m.hp > 0) {
-          const d = m.z + Math.abs(m.x - hero.x) * 0.6;
-          if (d < best) { best = d; tgt = m; }
-        }
-      }
-      // dispara siempre, desde el primer segundo; si no hay objetivo, recto al frente
+    const trigger = spaceHeld || touchFire !== null || queuedShot;
+    if (trigger && hero.cd <= 0) {
+      queuedShot = false; everFired = true;
       hero.cd = 1 / hero.rate;
       const n = hero.shooters;
       for (let i = 0; i < n; i++) {
-        const off = (i - (n - 1) / 2);
-        const ox = hero.x + off * 0.22;
-        let tx = hero.x + off * 0.35, tz = 30;
-        if (tgt) {
-          const lead = tgt.z / 30;
-          tx = tgt.x + off * 0.35;
-          tz = Math.max(1, tgt.z - (tgt.speed + SCROLL) * lead);
-        }
-        const dx = tx - ox, dz = tz;
-        const len = Math.hypot(dx, dz) || 1;
-        bullets.push({ x: ox, z: 0.4, vx: dx / len * 30, vz: dz / len * 30, life: 1.8 });
+        const ox = hero.x + (i - (n - 1) / 2) * 0.3;
+        bullets.push({ x: ox, z: 0.4, vx: 0, vz: 30, life: 1.6 });
       }
     }
 
@@ -619,18 +615,22 @@
 
   function drawFirePrompt() {
     const r = fireButtonRect();
-    const pulse = 0.75 + 0.25 * Math.sin(time * 6);
-    ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-    ctx.font = "bold 18px Trebuchet MS, sans-serif";
-    ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,0.7)"; ctx.fillStyle = "#fff";
-    const msg = "Pulsa ESPACIO para disparar";
-    ctx.strokeText(msg, W / 2, r.y - 10); ctx.fillText(msg, W / 2, r.y - 10);
-    ctx.globalAlpha = pulse;
-    ctx.fillStyle = "#e0a83a"; ctx.fillRect(r.x, r.y, r.w, r.h);
+    const pressed = spaceHeld || touchFire !== null;
+    if (!everFired) {
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.font = "bold 18px Trebuchet MS, sans-serif";
+      ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,0.7)"; ctx.fillStyle = "#fff";
+      ctx.globalAlpha = 0.7 + 0.3 * Math.sin(time * 6);
+      const msg = "Mantén ESPACIO para disparar";
+      ctx.strokeText(msg, W / 2, H * 0.55); ctx.fillText(msg, W / 2, H * 0.55);
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = pressed ? "#ffd56a" : "rgba(224,168,58,0.85)";
+    ctx.fillRect(r.x, r.y, r.w, r.h);
     ctx.strokeStyle = "#8a5d14"; ctx.lineWidth = 3; ctx.strokeRect(r.x, r.y, r.w, r.h);
-    ctx.globalAlpha = 1;
-    ctx.textBaseline = "middle"; ctx.fillStyle = "#2a1a00"; ctx.font = "bold 22px Trebuchet MS, sans-serif";
-    ctx.fillText("¡Disparar!", W / 2, r.y + r.h / 2 + 1);
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#2a1a00";
+    ctx.font = "bold 20px Trebuchet MS, sans-serif";
+    ctx.fillText("Disparar", r.x + r.w / 2, r.y + r.h / 2 + 1);
   }
 
   function drawTexts() {
@@ -667,7 +667,7 @@
       fog.addColorStop(0, `rgba(${FOG.join(",")},0.9)`); fog.addColorStop(1, `rgba(${FOG.join(",")},0)`);
       ctx.fillStyle = fog; ctx.fillRect(0, horizonY - 2, W, H * 0.12);
       if (state !== "menu") drawHUD();
-      if (state === "play" && !firing) drawFirePrompt();
+      if (state === "play") drawFirePrompt();
     }
     ctx.restore();
   }
@@ -697,7 +697,7 @@
   if (hot) hot.snapshot(() => ({ level, carry }));
   const boot = d => { if (d && d.level > 1) { level = d.level | 0; if (d.carry) carry = d.carry; } newLevel(); requestAnimationFrame(loop); };
   if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data || {});
-  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, start() { newLevel(); state = "play"; }, fire() { firing = true; }, DIFF, update: dt => update(dt), render };
+  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, start() { newLevel(); state = "play"; }, hold(v) { spaceHeld = v; }, DIFF, update: dt => update(dt), render };
 })();
 </script>
 </body>
