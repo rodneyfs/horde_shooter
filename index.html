@@ -42,7 +42,7 @@
     <ul>
       <li>Arrastra (ratón o dedo) o usa ← → / A D para moverte.</li>
       <li>Pasa por las <b>puertas</b> buenas para mejorar tus disparos y evita las rojas.</li>
-      <li>Derrota a todos los monstruos del nivel para avanzar.</li>
+      <li>Derrota a todos los monstruos del nivel para avanzar. Tus mejoras se conservan de un nivel al siguiente.</li>
     </ul>
     <button id="startBtn">Jugar</button>
   </div>
@@ -104,12 +104,13 @@
     jefe:     { hp: 90, speed: 0.55, r: 1.2, dmg: 60, color: [170, 40, 52],  eye: "#ffd400" },
   };
 
+  const MAX_SHOOTERS = 8, MAX_RATE = 12;
   const GATE_GOOD = [
-    { label: "+1 Ballesta", apply: h => h.shooters++, good: true },
-    { label: "+30% Cadencia", apply: h => h.rate *= 1.3, good: true },
+    { label: "+1 Ballesta", apply: h => h.shooters = Math.min(MAX_SHOOTERS, h.shooters + 1), good: true },
+    { label: "+30% Cadencia", apply: h => h.rate = Math.min(MAX_RATE, h.rate * 1.3), good: true },
     { label: "+1 Daño", apply: h => h.dmg += 1, good: true },
     { label: "+25 Vida", apply: h => h.hp = Math.min(h.maxHp, h.hp + 25), good: true },
-    { label: "x2 Ballestas", apply: h => h.shooters = Math.min(12, h.shooters * 2), good: true, rare: true },
+    { label: "x2 Ballestas", apply: h => h.shooters = Math.min(MAX_SHOOTERS, h.shooters * 2), good: true, rare: true },
   ];
   const GATE_BAD = [
     { label: "-1 Ballesta", apply: h => h.shooters = Math.max(1, h.shooters - 1), good: false },
@@ -119,13 +120,16 @@
 
   let state = "menu";   // menu | play | end
   let level = 1;
+  const BASE = { shooters: 1, rate: 3, dmg: 1 };
+  let carry = { ...BASE };
   let hero, monsters, bullets, decor, gates, particles, texts;
   let kills, target, spawned, spawnTimer, gateTimer, decorTimer, time, shake, travel;
 
   function newLevel() {
-    hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: 1, rate: 3, dmg: 1, cd: 0, hurt: 0, walk: 0 };
+    // las mejoras ganadas se conservan entre niveles; la vida se recupera
+    hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: carry.shooters, rate: carry.rate, dmg: carry.dmg, cd: 0, hurt: 0, walk: 0 };
     monsters = []; bullets = []; gates = []; particles = []; texts = [];
-    kills = 0; spawned = 0; spawnTimer = 1.5; gateTimer = 3; decorTimer = 0; time = 0; shake = 0; travel = 0;
+    kills = 0; spawned = 0; spawnTimer = 1.5; gateTimer = 2; decorTimer = 0; time = 0; shake = 0; travel = 0;
     target = 30 + level * 15;
     decor = [];
     // decoración inicial repartida por todo el camino
@@ -149,7 +153,7 @@
     else if (r < 0.45) type = "corredor";
     if (spawned === target - 1) type = "jefe";
     const base = MONSTERS[type];
-    const hpScale = 1 + (L - 1) * 0.35;
+    const hpScale = 1 + (L - 1) * 1.2;
     const hp = Math.ceil(base.hp * hpScale);
     monsters.push({
       type, x: rand(-ROAD_W + 0.6, ROAD_W - 0.6), z: FAR_Z - rand(0, 6),
@@ -211,15 +215,15 @@
     if (spawned < target) {
       spawnTimer -= dt;
       if (spawnTimer <= 0) {
-        const group = Math.min(target - spawned, 1 + ((Math.random() * (2 + level)) | 0));
+        const group = Math.min(target - spawned, 1 + ((Math.random() * (2 + level * 0.6)) | 0));
         for (let i = 0; i < group; i++) spawnMonster();
-        spawnTimer = Math.max(0.5, 1.7 - level * 0.12) * rand(0.7, 1.3);
+        spawnTimer = Math.max(0.7, 1.7 - level * 0.08) * rand(0.7, 1.3);
       }
     }
 
     // Puertas
     gateTimer -= dt;
-    if (gateTimer <= 0 && spawned < target) { spawnGate(); gateTimer = rand(9, 12); }
+    if (gateTimer <= 0 && spawned < target) { spawnGate(); gateTimer = rand(6, 7.5); }
     for (const g of gates) {
       g.z -= SCROLL * dt;
       if (!g.used && g.z <= 0.2) {
@@ -333,10 +337,11 @@
       title.textContent = `¡Nivel ${level} superado!`;
       text.textContent = `Derrotaste ${target} monstruos. La próxima horda será más grande y más dura.`;
       btn.textContent = "Siguiente nivel";
+      carry = { shooters: hero.shooters, rate: hero.rate, dmg: hero.dmg };
       level++;
     } else {
       title.textContent = "La horda te alcanzó";
-      text.textContent = `Derrotaste ${kills} de ${target} monstruos en el nivel ${level}.`;
+      text.textContent = `Derrotaste ${kills} de ${target} monstruos en el nivel ${level}. Reintentas con las mejoras con que empezaste este nivel.`;
       btn.textContent = "Reintentar";
     }
     document.getElementById("endScreen").classList.remove("hidden");
@@ -629,10 +634,10 @@
 
   // conservar el nivel alcanzado si la página se recarga por una nueva versión
   const hot = window.claude && window.claude.hot;
-  if (hot) hot.snapshot(() => ({ level }));
-  const boot = d => { if (d && d.level > 1) level = d.level | 0; newLevel(); requestAnimationFrame(loop); };
+  if (hot) hot.snapshot(() => ({ level, carry }));
+  const boot = d => { if (d && d.level > 1) { level = d.level | 0; if (d.carry) carry = d.carry; } newLevel(); requestAnimationFrame(loop); };
   if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data || {});
-  window.__game = { get state() { return state; }, get kills() { return kills; }, get hero() { return hero; }, update: dt => update(dt), render };
+  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, start() { newLevel(); state = "play"; }, update: dt => update(dt), render };
 })();
 </script>
 </body>
