@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Senda de la Horda</title>
+<meta name="claude:search" content="Juego de acción de hordas en el navegador: una guardiana avanza por un camino del bosque en vista inclinada mientras su ballesta dispara sola contra monstruos que se acercan. El jugador se mueve a los lados para esquivar y elegir puertas que mejoran o empeoran sus disparos. Cada nivel pide derrotar un número de monstruos y termina con un jefe. Estilo shooter de carril, arcade casual.">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: 100%; height: 100%; overflow: hidden; background: #10141c; font-family: "Trebuchet MS", system-ui, sans-serif; }
@@ -626,8 +627,11 @@
     newLevel(); state = "play";
   });
 
-  newLevel();   // escena de fondo en el menú
-  requestAnimationFrame(loop);
+  // conservar el nivel alcanzado si la página se recarga por una nueva versión
+  const hot = window.claude && window.claude.hot;
+  if (hot) hot.snapshot(() => ({ level }));
+  const boot = d => { if (d && d.level > 1) level = d.level | 0; newLevel(); requestAnimationFrame(loop); };
+  if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data || {});
   window.__game = { get state() { return state; }, get kills() { return kills; }, get hero() { return hero; }, update: dt => update(dt), render };
 })();
 </script>
