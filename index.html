@@ -11,7 +11,7 @@
   canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
   .overlay {
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-    background: rgba(8, 12, 20, 0.62); z-index: 10;
+    background: rgba(8, 12, 20, 0.45); z-index: 10;
   }
   .overlay.hidden { display: none; }
   .panel {
@@ -363,6 +363,9 @@
 
   function finish(win) {
     state = "end";
+    // sin temblor al terminar, y nada del juego queda "pulsado" que bloquee el botón
+    shake = 0; dragging = false; spaceHeld = false; touchFire = null; queuedShot = false;
+    confetti = win ? makeConfetti() : [];
     const title = document.getElementById("endTitle");
     const text = document.getElementById("endText");
     const btn = document.getElementById("endBtn");
@@ -372,7 +375,7 @@
       title.textContent = `¡Nivel ${level} superado!`;
       text.textContent = `Derrotaste ${target} monstruos. La próxima horda será más grande y más dura.`;
       btn.textContent = "Siguiente nivel";
-      level++;
+      advance = true;
     } else {
       title.textContent = "La horda te alcanzó";
       text.textContent = `Derrotaste ${kills} de ${target} monstruos en el nivel ${level}.`;
@@ -648,7 +651,7 @@
 
   function render() {
     ctx.save();
-    if (shake > 0) ctx.translate(rand(-1, 1) * shake * 6, rand(-1, 1) * shake * 6);
+    if (shake > 0 && state === "play") ctx.translate(rand(-1, 1) * shake * 6, rand(-1, 1) * shake * 6);
     drawWorld();
     if (hero) {
       // ordenar todo por profundidad (de lejos a cerca)
@@ -670,6 +673,32 @@
       if (state === "play") drawFirePrompt();
     }
     ctx.restore();
+    drawConfetti();
+  }
+
+  // ---------- Confeti al ganar ----------
+  let confetti = [], advance = false;
+  const CONFETTI_COLORS = ["#ffd77a", "#ff5c8a", "#7dff8a", "#6fc3ff", "#ffffff", "#e0a83a"];
+  function makeConfetti() {
+    const out = [];
+    for (let i = 0; i < 180; i++) {
+      out.push({ x: rand(0, W), y: rand(-H * 0.6, -10), vx: rand(-60, 60), vy: rand(80, 220),
+        rot: rand(0, 6.28), vr: rand(-8, 8), w: rand(6, 11), h: rand(3, 6), c: pick(CONFETTI_COLORS) });
+    }
+    return out;
+  }
+  function updateConfetti(dt) {
+    for (const c of confetti) {
+      c.x += (c.vx + Math.sin(time * 3 + c.rot) * 30) * dt; c.y += c.vy * dt; c.rot += c.vr * dt;
+      if (c.y > H + 10) { c.y = rand(-40, -10); c.x = rand(0, W); }
+    }
+  }
+  function drawConfetti() {
+    for (const c of confetti) {
+      ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.rot);
+      ctx.fillStyle = c.c; ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h * Math.abs(Math.cos(c.rot)) + 1);
+      ctx.restore();
+    }
   }
 
   // ---------- Bucle ----------
@@ -678,7 +707,7 @@
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     if (state === "play") update(dt);
-    else if (hero) { time += dt; }
+    else if (hero) { time += dt; updateConfetti(dt); }
     render();
     requestAnimationFrame(loop);
   }
@@ -687,10 +716,18 @@
     document.getElementById("startScreen").classList.add("hidden");
     newLevel(); state = "play";
   });
-  document.getElementById("endBtn").addEventListener("click", () => {
+  // El botón responde en cuanto se pulsa (sin esperar al "click"), y también con Enter.
+  function continueGame() {
+    if (state !== "end") return;
+    if (advance) { level++; advance = false; }
     document.getElementById("endScreen").classList.add("hidden");
+    confetti = [];
     newLevel(); state = "play";
-  });
+  }
+  const endBtn = document.getElementById("endBtn");
+  endBtn.addEventListener("pointerdown", e => { e.preventDefault(); continueGame(); });
+  endBtn.addEventListener("click", continueGame);
+  window.addEventListener("keydown", e => { if (e.key === "Enter" && state === "end") continueGame(); });
 
   // conservar el nivel alcanzado si la página se recarga por una nueva versión
   const hot = window.claude && window.claude.hot;
