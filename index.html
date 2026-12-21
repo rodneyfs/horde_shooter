@@ -127,7 +127,9 @@
   let hero, monsters, bullets, decor, gates, particles, texts;
   let kills, target, spawned, spawnTimer, gateTimer, decorTimer, time, shake, travel;
 
+  let nextGateStat = "shooters";
   function newLevel() {
+    nextGateStat = Math.random() < 0.5 ? "shooters" : "dmg";
     // cada nivel empieza con la ballesta básica: hay que mejorarla eligiendo bien las puertas
     spaceHeld = false; touchFire = null; queuedShot = false;
     hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: carry.shooters, rate: carry.rate, dmg: carry.dmg, ideal: { shooters: carry.shooters, dmg: carry.dmg }, cd: 0, hurt: 0, walk: 0 };
@@ -175,7 +177,9 @@
   }
 
   function spawnGate() {
-    const stat = Math.random() < 0.55 ? "shooters" : "dmg";
+    // se alternan puertas de Ballestas y de Daño para que cada nivel tenga de las dos
+    const stat = nextGateStat;
+    nextGateStat = stat === "shooters" ? "dmg" : "shooters";
     const v = hero[stat];
     let a, b, tries = 0;
     do {
@@ -204,7 +208,7 @@
       return ac;
     }
     // una nota con envolvente rápida; freq puede deslizarse hasta freqEnd
-    function tone({ type = "sine", freq, freqEnd, dur, vol, delay = 0, attack = 0.005, filter }) {
+    function tone({ type = "sine", freq, freqEnd, dur, vol, delay = 0, attack = 0.005, filter, out }) {
       if (!ac || muted) return;
       const t = ac.currentTime + delay;
       const o = ac.createOscillator(), g = ac.createGain();
@@ -215,12 +219,12 @@
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       let node = o;
       if (filter) { const f = ac.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = filter; o.connect(f); node = f; }
-      node.connect(g); g.connect(master);
+      node.connect(g); g.connect(out || master);
       o.start(t); o.stop(t + dur + 0.05);
     }
     // ruido filtrado (golpes, explosiones, el "fsss" de la flecha)
     let noiseBuf = null;
-    function noise({ dur, vol, freq = 1200, q = 0.8, type = "bandpass", delay = 0, freqEnd }) {
+    function noise({ dur, vol, freq = 1200, q = 0.8, type = "bandpass", delay = 0, freqEnd, out }) {
       if (!ac || muted) return;
       if (!noiseBuf) {
         noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
@@ -233,11 +237,53 @@
       f.frequency.setValueAtTime(freq, t);
       if (freqEnd) f.frequency.exponentialRampToValueAtTime(freqEnd, t + dur);
       g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      s.connect(f); f.connect(g); g.connect(master);
+      s.connect(f); f.connect(g); g.connect(out || master);
       s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.05);
+    }
+    // Música de aventura: bucle de 8 compases en La menor (Am-F-C-G), con bajo,
+    // melodía y percusión suave. Se programa por adelantado con el reloj de audio.
+    const midi = n => 440 * Math.pow(2, (n - 69) / 12);
+    const CHORDS = [45, 41, 48, 43, 45, 41, 48, 43];
+    const MELODY = [
+      69, 0, 72, 76, 74, 72, 69, 0,   65, 0, 69, 72, 74, 72, 69, 67,
+      67, 0, 72, 76, 79, 76, 72, 0,   74, 0, 71, 67, 74, 76, 74, 0,
+      76, 0, 74, 72, 74, 76, 79, 0,   77, 76, 74, 72, 74, 0, 72, 0,
+      72, 74, 76, 79, 76, 74, 72, 0,  71, 0, 74, 0, 67, 0, 69, 0,
+    ];
+    const BASS = [0, 12, 7, 12, 0, 12, 7, 12];
+    const EIGHTH = 60 / 132 / 2;
+    let musicGain = null, musicTimer = null, musicStep = 0, musicNext = 0;
+    function scheduleMusic() {
+      while (musicNext < ac.currentTime + 0.25) {
+        const i = musicStep % MELODY.length, bar = Math.floor(i / 8), beat = i % 8;
+        const delay = Math.max(0, musicNext - ac.currentTime), out = musicGain;
+        const root = CHORDS[bar];
+        tone({ type: "triangle", freq: midi(root + BASS[beat]), dur: EIGHTH * 0.9, vol: 0.09, delay, out });
+        if (MELODY[i]) tone({ type: "square", freq: midi(MELODY[i]), dur: EIGHTH * 1.6, vol: 0.035, delay, attack: 0.01, filter: 1600, out });
+        if (beat === 0 || beat === 4) tone({ freq: 130, freqEnd: 45, dur: 0.18, vol: 0.12, delay, out });
+        if (beat % 2 === 1) noise({ dur: 0.04, vol: 0.025, freq: 7000, type: "highpass", delay, out });
+        if (beat === 2 || beat === 6) noise({ dur: 0.1, vol: 0.04, freq: 1800, delay, out });
+        musicNext += EIGHTH; musicStep++;
+      }
     }
     let lastShot = 0;
     return {
+      startMusic() {
+        if (!ensure()) return;
+        this.stopMusic();
+        musicGain = ac.createGain(); musicGain.gain.value = 0.55; musicGain.connect(master);
+        musicStep = 0; musicNext = ac.currentTime + 0.1;
+        scheduleMusic();
+        musicTimer = setInterval(scheduleMusic, 60);
+      },
+      stopMusic() {
+        if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
+        if (musicGain) {
+          const g = musicGain; musicGain = null;
+          g.gain.setTargetAtTime(0, ac.currentTime, 0.08);
+          setTimeout(() => g.disconnect(), 600);
+        }
+      },
       unlock: ensure,
       get muted() { return muted; },
       toggleMute() {
@@ -485,6 +531,7 @@
     // sin temblor al terminar, y nada del juego queda "pulsado" que bloquee el botón
     shake = 0; dragging = false; spaceHeld = false; touchFire = null; queuedShot = false;
     confetti = win ? makeConfetti() : [];
+    Sound.stopMusic();
     if (win) Sound.victory(); else Sound.defeat();
     const title = document.getElementById("endTitle");
     const text = document.getElementById("endText");
@@ -583,6 +630,7 @@
     eyeWhite: mat(0xffffff), pupil: mat(0x1a1010), horn: mat(0xebe1c8),
     arrow: new THREE.MeshBasicMaterial({ color: 0xffd25a }),
     gatePanel: new THREE.MeshLambertMaterial({ color: 0x4a96eb, transparent: true, opacity: 0.38, depthWrite: false }),
+    gateWorse: new THREE.MeshLambertMaterial({ color: 0xeb5a5a, transparent: true, opacity: 0.38, depthWrite: false }),
     gatePicked: new THREE.MeshLambertMaterial({ color: 0x78e68c, transparent: true, opacity: 0.45, depthWrite: false }),
     gateUsed: new THREE.MeshLambertMaterial({ color: 0x4a8cd2, transparent: true, opacity: 0.1, depthWrite: false }),
     post: mat(0xe9e2cf),
@@ -762,7 +810,13 @@
     sync(decor, makeDecor, (d, m) => { m.position.set(d.x, 0, -d.z); });
     sync(gates, makeGate, (gt, m) => {
       m.position.set(0, 0, -gt.z);
-      if (gt.used) {
+      if (!gt.used) {
+        // la opción que deja menos (según lo que tienes ahora) se tiñe de rojo suave
+        const v = hero[gt.stat];
+        const l = gateValue(gt.stat, gt.left, v), r = gateValue(gt.stat, gt.right, v);
+        m.userData.panels[-1].material = l < r ? M.gateWorse : M.gatePanel;
+        m.userData.panels[1].material = r < l ? M.gateWorse : M.gatePanel;
+      } else {
         for (const side of [-1, 1]) m.userData.panels[side].material = gt.chosen === side ? M.gatePicked : M.gateUsed;
         for (const l of m.userData.labels) l.visible = false;
       }
@@ -934,6 +988,7 @@
     Sound.unlock();
     document.getElementById("startScreen").classList.add("hidden");
     newLevel(); state = "play";
+    Sound.startMusic();
   });
   // El botón responde en cuanto se pulsa (sin esperar al "click"), y también con Enter.
   function continueGame() {
@@ -943,6 +998,7 @@
     document.getElementById("endScreen").classList.add("hidden");
     confetti = [];
     newLevel(); state = "play";
+    Sound.startMusic();
   }
   const endBtn = document.getElementById("endBtn");
   endBtn.addEventListener("pointerdown", e => { e.preventDefault(); continueGame(); });
