@@ -31,7 +31,9 @@
   .panel button:active { transform: translateY(3px); box-shadow: 0 1px 0 #8a5d14; }
   .stats { font-size: 15px; color: #bfe3ff; margin-top: 6px; }
 </style>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<!-- Three.js va incluido en lib/ para jugar sin internet; si falta, se usa la copia de cdnjs -->
+<script src="lib/three.min.js"></script>
+<script>window.THREE || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');</script>
 </head>
 <body>
 <canvas id="view3d"></canvas>
@@ -44,7 +46,7 @@
     <ul>
       <li>Arrastra (ratón o dedo) o usa ← → / A D para moverte.</li>
       <li>En cada <b>puerta</b> elige el lado que más te conviene: compara las dos operaciones (por ejemplo ×2 o +3) antes de pasar.</li>
-      <li>Derrota a todos los monstruos del nivel para avanzar.</li>
+      <li>Derrota a todos los monstruos del nivel para avanzar. La tecla <b>M</b> (o el altavoz) quita o pone el sonido.</li>
       <li>Mantén pulsada la <b>barra espaciadora</b> (o el botón «Disparar») para disparar. Las flechas van siempre de frente: colócate delante de los monstruos.</li>
     </ul>
     <button id="startBtn">Jugar</button>
@@ -185,10 +187,123 @@
     gates.push({ z: FAR_Z, stat, left: swap ? b : a, right: swap ? a : b, used: false, chosen: 0 });
   }
 
+  // ---------- Sonido (sintetizado con Web Audio: no usa archivos ni internet) ----------
+  const Sound = (() => {
+    let ac = null, master = null, muted = false;
+    try { muted = localStorage.getItem("horda-mute") === "1"; } catch (e) {}
+    function ensure() {
+      if (!ac) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        ac = new AC();
+        master = ac.createGain(); master.gain.value = muted ? 0 : 0.5;
+        const comp = ac.createDynamicsCompressor();
+        master.connect(comp); comp.connect(ac.destination);
+      }
+      if (ac.state === "suspended") ac.resume();
+      return ac;
+    }
+    // una nota con envolvente rápida; freq puede deslizarse hasta freqEnd
+    function tone({ type = "sine", freq, freqEnd, dur, vol, delay = 0, attack = 0.005, filter }) {
+      if (!ac || muted) return;
+      const t = ac.currentTime + delay;
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = type; o.frequency.setValueAtTime(freq, t);
+      if (freqEnd) o.frequency.exponentialRampToValueAtTime(freqEnd, t + dur);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      let node = o;
+      if (filter) { const f = ac.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = filter; o.connect(f); node = f; }
+      node.connect(g); g.connect(master);
+      o.start(t); o.stop(t + dur + 0.05);
+    }
+    // ruido filtrado (golpes, explosiones, el "fsss" de la flecha)
+    let noiseBuf = null;
+    function noise({ dur, vol, freq = 1200, q = 0.8, type = "bandpass", delay = 0, freqEnd }) {
+      if (!ac || muted) return;
+      if (!noiseBuf) {
+        noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+        const d = noiseBuf.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      }
+      const t = ac.currentTime + delay;
+      const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+      s.buffer = noiseBuf; f.type = type; f.Q.value = q;
+      f.frequency.setValueAtTime(freq, t);
+      if (freqEnd) f.frequency.exponentialRampToValueAtTime(freqEnd, t + dur);
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      s.connect(f); f.connect(g); g.connect(master);
+      s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.05);
+    }
+    let lastShot = 0;
+    return {
+      unlock: ensure,
+      get muted() { return muted; },
+      toggleMute() {
+        muted = !muted;
+        try { localStorage.setItem("horda-mute", muted ? "1" : "0"); } catch (e) {}
+        if (master) master.gain.value = muted ? 0 : 0.5;
+      },
+      // disparo: un "fsst" corto y suave; con varias ballestas suena una sola vez por ráfaga
+      shot() {
+        if (!ac) return;
+        const now = ac.currentTime;
+        if (now - lastShot < 0.07) return;
+        lastShot = now;
+        noise({ dur: 0.07, vol: 0.06, freq: 2600, freqEnd: 900, q: 1.2 });
+        tone({ type: "triangle", freq: 520 + Math.random() * 40, freqEnd: 300, dur: 0.06, vol: 0.035 });
+      },
+      // cada tipo de enemigo muere con un sonido propio
+      death(type) {
+        if (type === "trasgo") {            // chillido que cae
+          tone({ type: "square", freq: 900, freqEnd: 260, dur: 0.16, vol: 0.05, filter: 2200 });
+          noise({ dur: 0.08, vol: 0.05, freq: 1500 });
+        } else if (type === "corredor") {   // "pip-pip" agudo y rápido
+          tone({ type: "triangle", freq: 1300, freqEnd: 1700, dur: 0.05, vol: 0.06 });
+          tone({ type: "triangle", freq: 1700, freqEnd: 900, dur: 0.07, vol: 0.05, delay: 0.06 });
+        } else if (type === "bruto") {      // gruñido grave y golpe
+          tone({ type: "sawtooth", freq: 140, freqEnd: 55, dur: 0.35, vol: 0.09, filter: 500 });
+          noise({ dur: 0.25, vol: 0.12, freq: 220, type: "lowpass" });
+        } else {                            // jefe: explosión grande
+          tone({ type: "sawtooth", freq: 110, freqEnd: 30, dur: 0.9, vol: 0.12, filter: 400 });
+          noise({ dur: 0.9, vol: 0.25, freq: 900, freqEnd: 80, type: "lowpass" });
+          noise({ dur: 0.4, vol: 0.12, freq: 3000, freqEnd: 600, delay: 0.05 });
+        }
+      },
+      hurt() { tone({ type: "sawtooth", freq: 220, freqEnd: 110, dur: 0.2, vol: 0.06, filter: 900 }); },
+      gate(good) {
+        if (good) [660, 880, 1320].forEach((f, i) => tone({ type: "triangle", freq: f, dur: 0.18, vol: 0.06, delay: i * 0.07 }));
+        else [392, 330].forEach((f, i) => tone({ type: "triangle", freq: f, dur: 0.22, vol: 0.06, delay: i * 0.12 }));
+      },
+      // fanfarria épica al superar el nivel
+      victory() {
+        if (!ac || muted) return;
+        const brass = (f, d, dl, v = 0.07) => {
+          tone({ type: "sawtooth", freq: f, dur: d, vol: v, delay: dl, attack: 0.03, filter: 1800 });
+          tone({ type: "square", freq: f / 2, dur: d, vol: v * 0.4, delay: dl, attack: 0.03, filter: 900 });
+        };
+        const drum = dl => { noise({ dur: 0.35, vol: 0.3, freq: 160, type: "lowpass", delay: dl }); tone({ freq: 90, freqEnd: 45, dur: 0.3, vol: 0.18, delay: dl }); };
+        // C - C - C - G ... C (mayor, triunfal)
+        [[523, 0.14, 0], [523, 0.14, 0.16], [523, 0.14, 0.32], [523, 0.5, 0.48], [415, 0.45, 1.0], [466, 0.45, 1.48], [523, 0.25, 1.96], [466, 0.12, 2.26], [523, 1.4, 2.42]]
+          .forEach(([f, d, dl]) => brass(f, d, dl));
+        [0, 0.48, 1.0, 1.48, 1.96, 2.42].forEach(drum);
+        // acorde final con platillo
+        [262, 330, 392, 523, 659].forEach(f => tone({ type: "triangle", freq: f, dur: 2.0, vol: 0.05, delay: 2.42, attack: 0.05 }));
+        noise({ dur: 1.6, vol: 0.12, freq: 6000, type: "highpass", delay: 2.42 });
+      },
+      defeat() {
+        [392, 370, 349, 262].forEach((f, i) => tone({ type: "triangle", freq: f, dur: i === 3 ? 0.9 : 0.3, vol: 0.07, delay: i * 0.3, filter: 1500 }));
+      },
+    };
+  })();
+
   // ---------- Entrada ----------
   const keys = {};
   window.addEventListener("keydown", e => {
     keys[e.key.toLowerCase()] = true;
+    Sound.unlock();
+    if (e.key.toLowerCase() === "m" && !e.repeat) Sound.toggleMute();
     if (e.code === "Space") {
       e.preventDefault();
       if (state === "play" && !e.repeat) { spaceHeld = true; queuedShot = true; }
@@ -201,6 +316,8 @@
   window.addEventListener("blur", () => { spaceHeld = false; touchFire = null; });
   let dragging = false, dragStartX = 0, dragHeroX = 0;
   canvas.addEventListener("pointerdown", e => {
+    Sound.unlock();
+    if (inMuteButton(e.clientX, e.clientY)) { Sound.toggleMute(); return; }
     if (state === "play" && inFireButton(e.clientX, e.clientY)) {
       touchFire = e.pointerId; queuedShot = true; canvas.setPointerCapture(e.pointerId); return;
     }
@@ -217,6 +334,8 @@
 
   // botón táctil para disparar (para quien no tiene teclado): se mantiene pulsado
   function fireButtonRect() { const w = 120, h = 64; return { x: W - w - 14, y: H - h - 14, w, h }; }
+  function muteButtonRect() { return { x: W - 52, y: 8, w: 44, h: 44 }; }
+  function inMuteButton(x, y) { const r = muteButtonRect(); return state !== "menu" && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
   function inFireButton(x, y) { const r = fireButtonRect(); return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 
   // ---------- Lógica ----------
@@ -276,6 +395,7 @@
         if (got >= alt) addText("¡Buena elección!", hero.x, 2.5, "#7dff8a", 2, 26);
         else addText(`Mejor era ${other.label.replace("x", "×")} = ${alt}`, hero.x, 2.5, "#ffb347", 2.4, 22);
         burst(hero.x, 0.5, got >= alt ? [120, 255, 140] : [255, 170, 70], 18);
+        Sound.gate(got >= alt);
       }
     }
     gates = gates.filter(g => g.z > -3);
@@ -287,6 +407,7 @@
     if (trigger && hero.cd <= 0) {
       queuedShot = false; everFired = true;
       hero.cd = 1 / hero.rate;
+      Sound.shot();
       const n = hero.shooters;
       for (let i = 0; i < n; i++) {
         const ox = hero.x + (i - (n - 1) / 2) * LANE_GAP;
@@ -326,6 +447,7 @@
       if (m.z < 0.6) {
         if (Math.abs(m.x - hero.x) < m.r + 0.4 || m.z < -0.8) {
           hero.hp -= m.dmg; hero.hurt = 0.3; shake = 1;
+          Sound.hurt();
           addText("-" + m.dmg, hero.x, 0.4, "#ff6b6b", 1, 22);
           burst(m.x, m.z, m.color, 14);
           m.hp = 0; kills++;
@@ -347,6 +469,7 @@
 
   function killMonster(m) {
     kills++;
+    Sound.death(m.type);
     burst(m.x, m.z, m.color, m.type === "jefe" ? 50 : 12);
     if (m.type === "jefe") { shake = 1.2; addText("¡JEFE DERROTADO!", m.x, m.z, "#ffd77a", 1.8, 30); }
   }
@@ -362,6 +485,7 @@
     // sin temblor al terminar, y nada del juego queda "pulsado" que bloquee el botón
     shake = 0; dragging = false; spaceHeld = false; touchFire = null; queuedShot = false;
     confetti = win ? makeConfetti() : [];
+    if (win) Sound.victory(); else Sound.defeat();
     const title = document.getElementById("endTitle");
     const text = document.getElementById("endText");
     const btn = document.getElementById("endBtn");
@@ -713,6 +837,20 @@
     lines.forEach((l, i) => ctx.fillText(l, 18, H - 67 + i * 19));
   }
 
+  // botón de sonido (también con la tecla M)
+  function drawMuteButton() {
+    const r = muteButtonRect(), cx = r.x + 14, cy = r.y + r.h / 2;
+    ctx.fillStyle = "rgba(10,15,25,0.55)"; ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.fillStyle = "#f1ead8";
+    ctx.beginPath(); ctx.moveTo(cx - 6, cy - 5); ctx.lineTo(cx - 1, cy - 5); ctx.lineTo(cx + 6, cy - 11);
+    ctx.lineTo(cx + 6, cy + 11); ctx.lineTo(cx - 1, cy + 5); ctx.lineTo(cx - 6, cy + 5); ctx.fill();
+    ctx.strokeStyle = "#f1ead8"; ctx.lineWidth = 2.5; ctx.lineCap = "round";
+    ctx.beginPath();
+    if (Sound.muted) { ctx.moveTo(cx + 11, cy - 6); ctx.lineTo(cx + 22, cy + 6); ctx.moveTo(cx + 22, cy - 6); ctx.lineTo(cx + 11, cy + 6); }
+    else { ctx.arc(cx + 8, cy, 7, -0.9, 0.9); ctx.moveTo(cx + 13, cy - 11); ctx.arc(cx + 8, cy, 13, -0.9, 0.9); }
+    ctx.stroke();
+  }
+
   function drawFirePrompt() {
     const r = fireButtonRect();
     const pressed = spaceHeld || touchFire !== null;
@@ -750,7 +888,7 @@
     ctx.clearRect(0, 0, W, H);
     if (hero) {
       render3d();
-      if (state !== "menu") { drawOverlayBars(); drawTexts(); drawHUD(); }
+      if (state !== "menu") { drawOverlayBars(); drawTexts(); drawHUD(); drawMuteButton(); }
       if (state === "play") drawFirePrompt();
     }
     drawConfetti();
@@ -793,12 +931,14 @@
   }
 
   document.getElementById("startBtn").addEventListener("click", () => {
+    Sound.unlock();
     document.getElementById("startScreen").classList.add("hidden");
     newLevel(); state = "play";
   });
   // El botón responde en cuanto se pulsa (sin esperar al "click"), y también con Enter.
   function continueGame() {
     if (state !== "end") return;
+    Sound.unlock();
     if (advance) { level++; advance = false; }
     document.getElementById("endScreen").classList.add("hidden");
     confetti = [];
