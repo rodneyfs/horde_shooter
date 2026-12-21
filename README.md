@@ -7,6 +7,7 @@ Juego sencillo de hordas en un solo archivo HTML: una guardiana avanza por un ca
 Abre `index.html` en cualquier navegador.
 
 - Mantén pulsada la barra espaciadora (o el botón «Disparar») para disparar; un toque suelta un solo disparo. Las flechas van siempre de frente, así que hay que colocarse delante de los monstruos.
+- Todo el juego se ve en 3D (usa Three.js desde cdnjs, así que necesita conexión a internet la primera vez).
 - Arrastra con el ratón o el dedo, o usa ← → / A D, para moverte.
 - Pasa por la puerta que más te convenga.
 - Derrota todos los monstruos del nivel para pasar al siguiente. Al final de cada nivel aparece un jefe.

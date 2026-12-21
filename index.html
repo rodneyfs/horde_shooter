@@ -4,11 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Senda de la Horda</title>
-<meta name="claude:search" content="Juego de acción de hordas en el navegador: una guardiana avanza por un camino del bosque en vista inclinada mientras su ballesta dispara sola contra monstruos que se acercan. El jugador se mueve a los lados para esquivar y elegir puertas que mejoran o empeoran sus disparos. Cada nivel pide derrotar un número de monstruos y termina con un jefe. Estilo shooter de carril, arcade casual.">
+<meta name="claude:search" content="Juego de acción de hordas en el navegador: una guardiana avanza en 3D por un camino del bosque mientras su ballesta dispara sola contra monstruos que se acercan. El jugador se mueve a los lados para esquivar y elegir puertas que mejoran o empeoran sus disparos. Cada nivel pide derrotar un número de monstruos y termina con un jefe. Estilo shooter de carril, arcade casual.">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: 100%; height: 100%; overflow: hidden; background: #10141c; font-family: "Trebuchet MS", system-ui, sans-serif; }
-  canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  canvas { position: fixed; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
   .overlay {
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
     background: rgba(8, 12, 20, 0.45); z-index: 10;
@@ -31,8 +31,10 @@
   .panel button:active { transform: translateY(3px); box-shadow: 0 1px 0 #8a5d14; }
   .stats { font-size: 15px; color: #bfe3ff; margin-top: 6px; }
 </style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 </head>
 <body>
+<canvas id="view3d"></canvas>
 <canvas id="game"></canvas>
 
 <div class="overlay" id="startScreen">
@@ -66,34 +68,22 @@
   const canvas = document.getElementById("game");
   const ctx = canvas.getContext("2d");
   const ROAD_W = 4;          // medio ancho del camino (unidades de mundo)
-  const DEPTH = 13;          // factor de perspectiva
   const FAR_Z = 44;          // distancia máxima visible
   const SCROLL = 2.6;        // velocidad a la que avanza la heroína
   const FOG = [150, 182, 205];
 
-  let W = 0, H = 0, DPR = 1, horizonY = 0, heroY = 0, unitPx = 0;
+  let W = 0, H = 0, DPR = 1, unitPx = 0;
 
   function resize() {
     DPR = Math.min(window.devicePixelRatio || 1, 2);
     W = window.innerWidth; H = window.innerHeight;
     canvas.width = W * DPR; canvas.height = H * DPR;
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    horizonY = H * 0.02;
-    heroY = H * 0.80;
     unitPx = Math.min(W * 0.72, H * 0.5) / (ROAD_W * 2);
   }
   window.addEventListener("resize", resize);
   resize();
 
-  // Proyección de mundo (x, z) a pantalla
-  function proj(x, z) {
-    const k = DEPTH / (z + DEPTH);
-    return { x: W / 2 + x * unitPx * k, y: horizonY + (heroY - horizonY) * k, s: unitPx * k };
-  }
-  function fogMix(rgb, z) {
-    const f = Math.max(0, Math.min(1, (z - 14) / (FAR_Z - 14))) * 0.7;
-    return `rgb(${(rgb[0] + (FOG[0] - rgb[0]) * f) | 0},${(rgb[1] + (FOG[1] - rgb[1]) * f) | 0},${(rgb[2] + (FOG[2] - rgb[2]) * f) | 0})`;
-  }
   const rand = (a, b) => a + Math.random() * (b - a);
   const pick = arr => arr[(Math.random() * arr.length) | 0];
 
@@ -390,216 +380,317 @@
     document.getElementById("endScreen").classList.remove("hidden");
   }
 
-  // ---------- Dibujo ----------
-  function drawWorld() {
-    // cielo / niebla
-    const sky = ctx.createLinearGradient(0, 0, 0, horizonY + 40);
-    sky.addColorStop(0, "#5f8fb8"); sky.addColorStop(1, `rgb(${FOG.join(",")})`);
-    ctx.fillStyle = sky; ctx.fillRect(0, 0, W, horizonY + 40);
+  // ---------- Dibujo 3D (Three.js) ----------
+  // El mundo usa (x, z) con z = distancia hacia delante; en Three.js eso es (x, 0, -z).
+  const view = document.getElementById("view3d");
+  const renderer = new THREE.WebGLRenderer({ canvas: view, antialias: true });
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const FOG_COLOR = new THREE.Color(`rgb(${FOG.join(",")})`);
+  scene.background = FOG_COLOR;
+  scene.fog = new THREE.Fog(FOG_COLOR, 24, FAR_Z + 2);
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 120);
+  const CAM_POS = new THREE.Vector3(0, 7.2, 8.2), CAM_LOOK = new THREE.Vector3(0, 0, -11);
 
-    // hierba
-    const grass = ctx.createLinearGradient(0, horizonY, 0, H);
-    grass.addColorStop(0, `rgb(${FOG.join(",")})`);
-    grass.addColorStop(0.18, "#5d8f4a");
-    grass.addColorStop(1, "#3f7236");
-    ctx.fillStyle = grass; ctx.fillRect(0, horizonY, W, H - horizonY);
+  function resize3d() {
+    renderer.setPixelRatio(DPR);
+    renderer.setSize(W, H, false);
+    camera.aspect = W / H;
+    // en pantallas estrechas se aleja la cámara para que quepa el camino entero
+    camera.fov = W / H < 0.75 ? 62 : 50;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener("resize", resize3d);
+  resize3d();
 
-    // camino de tierra
-    const a = proj(-ROAD_W, FAR_Z), b = proj(ROAD_W, FAR_Z), c = proj(ROAD_W, -3), d = proj(-ROAD_W, -3);
-    const road = ctx.createLinearGradient(0, a.y, 0, H);
-    road.addColorStop(0, fogMix([170, 140, 95], FAR_Z));
-    road.addColorStop(0.25, "#a9875a");
-    road.addColorStop(1, "#b8935f");
-    ctx.fillStyle = road;
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.fill();
+  scene.add(new THREE.HemisphereLight(0xdfefff, 0x48603a, 0.85));
+  const sun = new THREE.DirectionalLight(0xfff1d6, 0.9);
+  sun.position.set(-8, 16, 6);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 50 });
+  sun.target.position.set(0, 0, -8);
+  scene.add(sun, sun.target);
 
-    // bordes del camino
-    ctx.strokeStyle = "rgba(70,55,30,0.35)"; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(d.x, d.y); ctx.moveTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.stroke();
-
-    // marcas de rodadas que se desplazan
-    ctx.fillStyle = "rgba(120,92,55,0.35)";
-    for (let i = 0; i < 40; i++) {
-      const z = ((i * 2 - travel) % 80 + 80) % 80 - 3;
-      if (z > FAR_Z) continue;
-      for (const lx of [-1.6, 1.6]) {
-        const p1 = proj(lx - 0.12, z), p2 = proj(lx + 0.12, z), p3 = proj(lx + 0.12, z + 1), p4 = proj(lx - 0.12, z + 1);
-        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.lineTo(p4.x, p4.y); ctx.fill();
-      }
+  // texturas dibujadas a mano en un canvas (sin imágenes externas)
+  function canvasTexture(w, h, paint, repeatX, repeatY) {
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    paint(c.getContext("2d"), w, h);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repeatX, repeatY);
+    t.anisotropy = 4;
+    return t;
+  }
+  const roadTex = canvasTexture(128, 256, (g, w, h) => {
+    g.fillStyle = "#9a7a4e"; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 700; i++) {
+      g.fillStyle = Math.random() < 0.5 ? "rgba(120,92,55,0.35)" : "rgba(214,190,140,0.35)";
+      g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 3, 2 + Math.random() * 3);
     }
-  }
-
-  function drawShadow(p, r) {
-    ctx.fillStyle = "rgba(0,0,0,0.25)";
-    ctx.beginPath(); ctx.ellipse(p.x, p.y, r * p.s, r * p.s * 0.35, 0, 0, Math.PI * 2); ctx.fill();
-  }
-
-  function drawDecor(dc) {
-    const p = proj(dc.x, dc.z), s = p.s * dc.s;
-    if (dc.kind === "tree") {
-      drawShadow(p, 0.9 * dc.s);
-      ctx.fillStyle = fogMix([90, 62, 40], dc.z);
-      ctx.fillRect(p.x - s * 0.12, p.y - s * 0.7, s * 0.24, s * 0.7);
-      const cols = [[34, 86, 52], [42, 102, 60], [52, 120, 70]];
-      for (let i = 0; i < 3; i++) {
-        ctx.fillStyle = fogMix(cols[i], dc.z);
-        const base = p.y - s * (0.5 + i * 0.75), w = s * (1.0 - i * 0.22);
-        ctx.beginPath(); ctx.moveTo(p.x - w, base); ctx.lineTo(p.x + w, base); ctx.lineTo(p.x, base - s * 1.3); ctx.fill();
-      }
-    } else if (dc.kind === "rock") {
-      drawShadow(p, 0.9 * dc.s);
-      ctx.fillStyle = fogMix([128, 132, 138], dc.z);
-      ctx.beginPath(); ctx.ellipse(p.x, p.y - s * 0.3, s * 0.8, s * 0.5, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = fogMix([160, 164, 170], dc.z);
-      ctx.beginPath(); ctx.ellipse(p.x - s * 0.2, p.y - s * 0.45, s * 0.4, s * 0.25, 0, 0, Math.PI * 2); ctx.fill();
-    } else if (dc.kind === "pillar") {
-      drawShadow(p, 0.6 * dc.s);
-      const h = dc.broken ? 1.6 : 2.6;
-      ctx.fillStyle = fogMix([150, 150, 140], dc.z);
-      ctx.fillRect(p.x - s * 0.25, p.y - s * h, s * 0.5, s * h);
-      ctx.fillStyle = fogMix([185, 185, 172], dc.z);
-      ctx.fillRect(p.x - s * 0.35, p.y - s * 0.2, s * 0.7, s * 0.2);
-      if (!dc.broken) ctx.fillRect(p.x - s * 0.38, p.y - s * h - s * 0.2, s * 0.76, s * 0.25);
-    } else {
-      ctx.fillStyle = fogMix([140, 135, 120], dc.z);
-      ctx.beginPath(); ctx.ellipse(p.x, p.y, s * 1.2, s * 0.6, 0, 0, Math.PI * 2); ctx.fill();
+    g.fillStyle = "rgba(110,84,50,0.35)";
+    for (const lx of [0.3, 0.7]) for (let y = 0; y < h; y += 64) g.fillRect(lx * w - 4, y, 8, 40);
+  }, 1, 6);
+  const grassTex = canvasTexture(128, 128, (g, w, h) => {
+    g.fillStyle = "#4f8a3f"; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = Math.random() < 0.5 ? "rgba(40,90,40,0.5)" : "rgba(120,170,80,0.4)";
+      g.fillRect(Math.random() * w, Math.random() * h, 2, 3);
     }
+  }, 14, 14);
+
+  const ROAD_LEN = FAR_Z + 20;
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_W * 2, ROAD_LEN),
+    new THREE.MeshLambertMaterial({ map: roadTex }));
+  road.rotation.x = -Math.PI / 2; road.position.set(0, 0.01, -(ROAD_LEN / 2) + 8); road.receiveShadow = true;
+  const grass = new THREE.Mesh(new THREE.PlaneGeometry(120, ROAD_LEN + 20),
+    new THREE.MeshLambertMaterial({ map: grassTex }));
+  grass.rotation.x = -Math.PI / 2; grass.position.set(0, 0, -(ROAD_LEN / 2) + 8); grass.receiveShadow = true;
+  scene.add(road, grass);
+
+  // materiales y geometrías compartidos
+  const mat = (color, extra) => new THREE.MeshLambertMaterial(Object.assign({ color }, extra || {}));
+  const M = {
+    trunk: mat(0x6b4a2e), leaf1: mat(0x2f6b3f), leaf2: mat(0x3a7d47), leaf3: mat(0x4b9154),
+    rock: mat(0x8d9096), stone: mat(0xb3ad9f), stoneDark: mat(0x938d80),
+    skin: mat(0xf0c9a0), hair: mat(0xe3a63b), tunic: mat(0x2f6fb5), cape: mat(0x8a2333),
+    boots: mat(0x3b2c22), belt: mat(0xc9a45c), wood: mat(0x6b4a2a), string: mat(0xdddddd),
+    eyeWhite: mat(0xffffff), pupil: mat(0x1a1010), horn: mat(0xebe1c8),
+    arrow: new THREE.MeshBasicMaterial({ color: 0xffd25a }),
+    gatePanel: new THREE.MeshLambertMaterial({ color: 0x4a96eb, transparent: true, opacity: 0.38, depthWrite: false }),
+    gatePicked: new THREE.MeshLambertMaterial({ color: 0x78e68c, transparent: true, opacity: 0.45, depthWrite: false }),
+    gateUsed: new THREE.MeshLambertMaterial({ color: 0x4a8cd2, transparent: true, opacity: 0.1, depthWrite: false }),
+    post: mat(0xe9e2cf),
+  };
+  const G = {
+    box: new THREE.BoxGeometry(1, 1, 1),
+    sphere: new THREE.SphereGeometry(1, 16, 12),
+    cone: new THREE.ConeGeometry(1, 1, 8),
+    cyl: new THREE.CylinderGeometry(1, 1, 1, 10),
+    rock: new THREE.DodecahedronGeometry(1, 0),
+    arrow: new THREE.CylinderGeometry(0.04, 0.04, 0.9, 5),
+    particle: new THREE.BoxGeometry(0.14, 0.14, 0.14),
+  };
+  function part(geo, material, sx, sy, sz, x, y, z, parent) {
+    const m = new THREE.Mesh(geo, material);
+    m.scale.set(sx, sy, sz); m.position.set(x, y, z);
+    m.castShadow = true; m.receiveShadow = true;
+    if (parent) parent.add(m);
+    return m;
   }
 
-  function drawGate(g) {
-    const yTop = 2.2;
-    const label = (txt, x, y, fs) => {
-      ctx.font = `bold ${fs}px Trebuchet MS, sans-serif`;
-      ctx.lineWidth = fs * 0.18; ctx.strokeStyle = "rgba(0,0,0,0.7)";
-      ctx.strokeText(txt, x, y); ctx.fillStyle = "#fff"; ctx.fillText(txt, x, y);
-    };
-    for (const side of [-1, 1]) {
-      const op = side < 0 ? g.left : g.right;
-      const x0 = side < 0 ? -ROAD_W : GAP, x1 = side < 0 ? -GAP : ROAD_W;
-      const pl = proj(x0, g.z), pr = proj(x1, g.z);
-      const h = yTop * pl.s;
-      const picked = g.used && g.chosen === side;
-      ctx.fillStyle = g.used ? (picked ? "rgba(120,230,140,0.4)" : "rgba(70,140,210,0.1)") : "rgba(70,150,235,0.38)";
-      ctx.fillRect(pl.x, pl.y - h, pr.x - pl.x, h);
-      ctx.strokeStyle = "#cfe8ff"; ctx.lineWidth = Math.max(1, pl.s * 0.08);
-      ctx.strokeRect(pl.x, pl.y - h, pr.x - pl.x, h);
-      if (!g.used) {
-        ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        const tx = (pl.x + pr.x) / 2;
-        label(STATS[g.stat].name, tx, pl.y - h * 0.75, Math.max(7, pl.s * 0.34));
-        label(op.label.replace("x", "×"), tx, pl.y - h * 0.38, Math.max(10, pl.s * 0.85));
-      }
-    }
-    // pilar central de piedra
-    const cl = proj(-GAP, g.z), cr = proj(GAP, g.z), h = (yTop + 0.4) * cl.s;
-    ctx.fillStyle = "#9c968a"; ctx.fillRect(cl.x, cl.y - h, cr.x - cl.x, h);
-    ctx.fillStyle = "#c2bcae"; ctx.fillRect(cl.x - cl.s * 0.1, cl.y - h - cl.s * 0.2, cr.x - cl.x + cl.s * 0.2, cl.s * 0.3);
-    // postes exteriores
-    const ol = proj(-ROAD_W, g.z), or = proj(ROAD_W, g.z);
-    ctx.fillStyle = "#e9e2cf";
-    ctx.fillRect(ol.x - ol.s * 0.12, ol.y - h, ol.s * 0.24, h);
-    ctx.fillRect(or.x - or.s * 0.12, or.y - h, or.s * 0.24, h);
+  // ---- modelos ----
+  function makeTree(s) {
+    const g = new THREE.Group();
+    part(G.cyl, M.trunk, 0.14, 0.9, 0.14, 0, 0.45, 0, g);
+    [[M.leaf1, 1.0, 1.4, 1.2], [M.leaf2, 0.8, 1.2, 2.0], [M.leaf3, 0.55, 1.0, 2.7]]
+      .forEach(([m, r, h, y]) => part(G.cone, m, r, h, r, 0, y, 0, g));
+    g.scale.setScalar(s * 1.3);
+    return g;
+  }
+  function makeRock(s) {
+    const g = new THREE.Group();
+    const r = part(G.rock, M.rock, 0.8, 0.5, 0.65, 0, 0.25, 0, g);
+    r.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+    g.scale.setScalar(s);
+    return g;
+  }
+  function makePillar(s, broken) {
+    const g = new THREE.Group();
+    const h = broken ? 1.6 : 2.6;
+    part(G.box, M.stoneDark, 0.7, 0.2, 0.7, 0, 0.1, 0, g);
+    part(G.cyl, M.stone, 0.25, h, 0.25, 0, h / 2, 0, g);
+    if (!broken) part(G.box, M.stoneDark, 0.75, 0.25, 0.75, 0, h + 0.1, 0, g);
+    g.scale.setScalar(s);
+    return g;
+  }
+  function makePebble(s) {
+    const g = new THREE.Group();
+    part(G.rock, M.stoneDark, s * 1.2, s * 0.5, s, 0, s * 0.2, 0, g);
+    return g;
+  }
+  function makeDecor(d) {
+    if (d.kind === "tree") return makeTree(d.s);
+    if (d.kind === "rock") return makeRock(d.s);
+    if (d.kind === "pillar") return makePillar(d.s, d.broken);
+    return makePebble(d.s);
   }
 
-  function drawMonster(m) {
-    const p = proj(m.x, m.z), s = p.s * m.r * 1.35;
-    drawShadow(p, m.r);
-    const bob = Math.abs(Math.sin(time * 8 + m.phase)) * s * 0.25;
-    const step = Math.sin(time * 10 + m.phase);
-    const body = m.flash > 0 ? "#fff" : fogMix(m.color, m.z);
-    const dark = fogMix(m.color.map(c => c * 0.6), m.z);
-    // piernas
-    ctx.fillStyle = dark;
-    ctx.fillRect(p.x - s * 0.45, p.y - s * 0.55 + step * s * 0.1, s * 0.3, s * 0.55);
-    ctx.fillRect(p.x + s * 0.15, p.y - s * 0.55 - step * s * 0.1, s * 0.3, s * 0.55);
-    // cuerpo
-    const cy = p.y - s * 1.2 - bob;
-    ctx.fillStyle = body;
-    ctx.beginPath(); ctx.ellipse(p.x, cy, s * 0.85, s * 0.8, 0, 0, Math.PI * 2); ctx.fill();
-    // cuernos
-    ctx.fillStyle = fogMix([235, 225, 200], m.z);
+  function makeHero() {
+    const g = new THREE.Group();
+    const legL = part(G.box, M.boots, 0.16, 0.5, 0.18, -0.12, 0.25, 0, g);
+    const legR = part(G.box, M.boots, 0.16, 0.5, 0.18, 0.12, 0.25, 0, g);
+    part(G.cyl, M.tunic, 0.26, 0.6, 0.2, 0, 0.8, 0, g);
+    part(G.box, M.belt, 0.5, 0.08, 0.38, 0, 0.55, 0, g);
+    const cape = part(G.box, M.cape, 0.5, 0.75, 0.06, 0, 0.75, 0.2, g);
+    part(G.sphere, M.skin, 0.2, 0.2, 0.2, 0, 1.3, 0, g);
+    part(G.sphere, M.hair, 0.21, 0.19, 0.21, 0, 1.36, 0.03, g);
+    part(G.box, M.hair, 0.12, 0.35, 0.08, 0, 1.1, 0.19, g);
+    // ballesta apuntando al frente
+    const bow = new THREE.Group(); bow.position.set(0.28, 0.95, -0.2); g.add(bow);
+    part(G.box, M.wood, 0.08, 0.08, 0.6, 0, 0, -0.1, bow);
+    part(G.box, M.wood, 0.6, 0.06, 0.06, 0, 0.02, -0.35, bow);
+    part(G.box, M.string, 0.56, 0.02, 0.02, 0, 0.02, -0.25, bow);
+    g.userData = { legL, legR, cape };
+    return g;
+  }
+  const heroMesh = makeHero();
+  scene.add(heroMesh);
+
+  function makeMonster(m) {
+    const g = new THREE.Group();
+    const body = mat(new THREE.Color(`rgb(${m.color.join(",")})`));
+    const dark = mat(new THREE.Color(`rgb(${m.color.map(c => (c * 0.6) | 0).join(",")})`));
+    const eye = mat(new THREE.Color(m.eye));
+    const legL = part(G.box, dark, 0.22, 0.45, 0.22, -0.22, 0.22, 0, g);
+    const legR = part(G.box, dark, 0.22, 0.45, 0.22, 0.22, 0.22, 0, g);
+    const torso = part(G.sphere, body, 0.6, 0.55, 0.5, 0, 0.95, 0, g);
+    const armL = part(G.box, dark, 0.18, 0.45, 0.18, -0.62, 0.9, 0, g);
+    const armR = part(G.box, dark, 0.18, 0.45, 0.18, 0.62, 0.9, 0, g);
     for (const sd of [-1, 1]) {
-      ctx.beginPath(); ctx.moveTo(p.x + sd * s * 0.45, cy - s * 0.55); ctx.lineTo(p.x + sd * s * 0.75, cy - s * 1.15); ctx.lineTo(p.x + sd * s * 0.2, cy - s * 0.7); ctx.fill();
+      part(G.sphere, eye, 0.13, 0.13, 0.08, sd * 0.2, 1.05, 0.44, g);
+      part(G.sphere, M.pupil, 0.06, 0.06, 0.04, sd * 0.2, 1.03, 0.5, g);
+      const horn = part(G.cone, M.horn, 0.08, 0.35, 0.08, sd * 0.32, 1.5, 0, g);
+      horn.rotation.z = -sd * 0.5;
     }
-    // brazos
-    ctx.fillStyle = dark;
-    ctx.fillRect(p.x - s * 1.05, cy - s * 0.1 - step * s * 0.15, s * 0.3, s * 0.6);
-    ctx.fillRect(p.x + s * 0.75, cy - s * 0.1 + step * s * 0.15, s * 0.3, s * 0.6);
-    // ojos
-    ctx.fillStyle = m.eye;
-    ctx.beginPath(); ctx.arc(p.x - s * 0.3, cy - s * 0.15, s * 0.18, 0, Math.PI * 2); ctx.arc(p.x + s * 0.3, cy - s * 0.15, s * 0.18, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#1a1010";
-    ctx.beginPath(); ctx.arc(p.x - s * 0.3, cy - s * 0.1, s * 0.08, 0, Math.PI * 2); ctx.arc(p.x + s * 0.3, cy - s * 0.1, s * 0.08, 0, Math.PI * 2); ctx.fill();
-    // boca
-    ctx.strokeStyle = "#1a1010"; ctx.lineWidth = Math.max(1, s * 0.07);
-    ctx.beginPath(); ctx.moveTo(p.x - s * 0.3, cy + s * 0.3); ctx.lineTo(p.x - s * 0.1, cy + s * 0.2); ctx.lineTo(p.x + s * 0.1, cy + s * 0.3); ctx.lineTo(p.x + s * 0.3, cy + s * 0.2); ctx.stroke();
-    // barra de vida
-    if (m.hp < m.maxHp) {
-      const bw = s * 1.6, by = cy - s * 1.35;
-      ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(p.x - bw / 2, by, bw, Math.max(2, s * 0.14));
-      ctx.fillStyle = "#ff5050"; ctx.fillRect(p.x - bw / 2, by, bw * (m.hp / m.maxHp), Math.max(2, s * 0.14));
-    }
+    part(G.box, M.pupil, 0.3, 0.04, 0.04, 0, 0.82, 0.48, g);
+    g.scale.setScalar(m.r * 1.35);
+    g.userData = { legL, legR, armL, armR, torso, body };
+    return g;
   }
 
-  function drawHero() {
-    const p = proj(hero.x, 0), s = p.s * 0.6;
-    drawShadow(p, 0.55);
-    const step = Math.sin(hero.walk);
-    const hurt = hero.hurt > 0 && Math.floor(hero.hurt * 30) % 2 === 0;
-    // piernas
-    ctx.fillStyle = "#3b2c22";
-    ctx.fillRect(p.x - s * 0.35, p.y - s * 0.9 + step * s * 0.12, s * 0.28, s * 0.9);
-    ctx.fillRect(p.x + s * 0.07, p.y - s * 0.9 - step * s * 0.12, s * 0.28, s * 0.9);
-    // capa
-    ctx.fillStyle = hurt ? "#fff" : "#8a2333";
-    ctx.beginPath(); ctx.moveTo(p.x - s * 0.55, p.y - s * 2.1); ctx.lineTo(p.x + s * 0.55, p.y - s * 2.1); ctx.lineTo(p.x + s * 0.7 + step * s * 0.08, p.y - s * 0.7); ctx.lineTo(p.x - s * 0.7 - step * s * 0.08, p.y - s * 0.7); ctx.fill();
-    // torso
-    ctx.fillStyle = hurt ? "#fff" : "#2f6fb5";
-    ctx.fillRect(p.x - s * 0.45, p.y - s * 2.1, s * 0.9, s * 1.25);
-    ctx.fillStyle = "#c9a45c"; ctx.fillRect(p.x - s * 0.45, p.y - s * 1.1, s * 0.9, s * 0.15);
-    // cabeza (vista de espaldas)
-    ctx.fillStyle = "#f0c9a0";
-    ctx.beginPath(); ctx.arc(p.x, p.y - s * 2.45, s * 0.38, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#e3a63b";
-    ctx.beginPath(); ctx.arc(p.x, p.y - s * 2.52, s * 0.38, Math.PI * 0.9, Math.PI * 2.1); ctx.fill();
-    ctx.fillRect(p.x - s * 0.12, p.y - s * 2.4, s * 0.24, s * 0.55);
-    // ballesta en alto
-    ctx.fillStyle = "#6b4a2a";
-    ctx.fillRect(p.x + s * 0.4, p.y - s * 2.6, s * 0.16, s * 0.9);
-    ctx.strokeStyle = "#ddd"; ctx.lineWidth = Math.max(1, s * 0.08);
-    ctx.beginPath(); ctx.arc(p.x + s * 0.48, p.y - s * 2.55, s * 0.4, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
-    // vida
-    const bw = s * 1.8, by = p.y - s * 3.3;
-    ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(p.x - bw / 2 - 1, by - 1, bw + 2, s * 0.22 + 2);
+  // texto de una puerta dibujado en una textura
+  function gateLabelTexture(stat, op) {
+    const c = document.createElement("canvas"); c.width = 256; c.height = 160;
+    const g = c.getContext("2d");
+    g.textAlign = "center"; g.textBaseline = "middle";
+    g.lineJoin = "round"; g.strokeStyle = "rgba(0,0,0,0.75)"; g.fillStyle = "#fff";
+    g.font = "bold 34px Trebuchet MS, sans-serif"; g.lineWidth = 7;
+    g.strokeText(STATS[stat].name, 128, 34); g.fillText(STATS[stat].name, 128, 34);
+    g.font = "bold 84px Trebuchet MS, sans-serif"; g.lineWidth = 12;
+    const t = op.label.replace("x", "×");
+    g.strokeText(t, 128, 104); g.fillText(t, 128, 104);
+    const tex = new THREE.CanvasTexture(c);
+    return tex;
+  }
+  const GATE_H = 2.4;
+  function makeGate(gt) {
+    const g = new THREE.Group();
+    const panels = {}, labels = [];
+    for (const side of [-1, 1]) {
+      const op = side < 0 ? gt.left : gt.right;
+      const x0 = side < 0 ? -ROAD_W : GAP, x1 = side < 0 ? -GAP : ROAD_W;
+      const w = x1 - x0, cx = (x0 + x1) / 2;
+      const panel = new THREE.Mesh(G.box, M.gatePanel);
+      panel.scale.set(w, GATE_H, 0.08); panel.position.set(cx, GATE_H / 2, 0);
+      g.add(panel); panels[side] = panel;
+      const tex = gateLabelTexture(gt.stat, op);
+      const label = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(w * 0.9, 2.6), Math.min(w * 0.9, 2.6) * 0.625),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, fog: false }));
+      label.position.set(cx, GATE_H * 0.55, 0.06);
+      g.add(label); labels.push(label);
+      part(G.box, M.post, 0.12, GATE_H, 0.12, x0 === -ROAD_W ? -ROAD_W : ROAD_W, GATE_H / 2, 0, g);
+    }
+    part(G.box, M.stone, GAP * 2, GATE_H + 0.4, 0.5, 0, (GATE_H + 0.4) / 2, 0, g);
+    part(G.box, M.stoneDark, GAP * 2 + 0.2, 0.25, 0.6, 0, GATE_H + 0.5, 0, g);
+    g.userData = { panels, labels };
+    return g;
+  }
+
+  // Cada objeto del juego tiene su modelo; se crea al aparecer y se borra al desaparecer.
+  const meshes = new Map();
+  function sync(list, make, place) {
+    for (const o of list) {
+      let m = meshes.get(o);
+      if (!m) { m = make(o); scene.add(m); meshes.set(o, m); }
+      m.userData.seen = frameId;
+      place(o, m);
+    }
+  }
+  let frameId = 0;
+  const SHARED_MATS = new Set(Object.values(M)), SHARED_GEOS = new Set(Object.values(G));
+  function disposeMesh(m) {
+    scene.remove(m);
+    m.traverse(n => {
+      if (!n.isMesh) return;
+      if (!SHARED_MATS.has(n.material)) { if (n.material.map) n.material.map.dispose(); n.material.dispose(); }
+      if (!SHARED_GEOS.has(n.geometry)) n.geometry.dispose();
+    });
+  }
+
+  const v3 = new THREE.Vector3();
+  function toScreen(x, y, z) {
+    v3.set(x, y, -z).project(camera);
+    return { x: (v3.x + 1) / 2 * W, y: (1 - v3.y) / 2 * H, behind: v3.z > 1 };
+  }
+
+  function render3d() {
+    frameId++;
+    // la textura del camino y la hierba avanzan con la heroína
+    roadTex.offset.y = travel / (ROAD_LEN / 6);
+    grassTex.offset.y = travel / ((ROAD_LEN + 20) / 14);
+
+    camera.position.copy(CAM_POS);
+    if (shake > 0 && state === "play") camera.position.add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(shake * 0.15));
+    camera.lookAt(CAM_LOOK);
+
+    sync(decor, makeDecor, (d, m) => { m.position.set(d.x, 0, -d.z); });
+    sync(gates, makeGate, (gt, m) => {
+      m.position.set(0, 0, -gt.z);
+      if (gt.used) {
+        for (const side of [-1, 1]) m.userData.panels[side].material = gt.chosen === side ? M.gatePicked : M.gateUsed;
+        for (const l of m.userData.labels) l.visible = false;
+      }
+    });
+    sync(monsters, makeMonster, (mo, m) => {
+      const t = time * 10 + mo.phase, u = m.userData;
+      m.position.set(mo.x, Math.abs(Math.sin(t * 0.8)) * 0.15, -mo.z);
+      u.legL.rotation.x = Math.sin(t) * 0.6; u.legR.rotation.x = -Math.sin(t) * 0.6;
+      u.armL.rotation.x = -Math.sin(t) * 0.8; u.armR.rotation.x = Math.sin(t) * 0.8;
+      u.body.emissive.setHex(mo.flash > 0 ? 0xffffff : 0x000000);
+    });
+    sync(bullets, () => {
+      const m = new THREE.Mesh(G.arrow, M.arrow); m.rotation.x = Math.PI / 2; return m;
+    }, (b, m) => { m.position.set(b.x, 1.0, -b.z); });
+    sync(particles, pt => new THREE.Mesh(G.particle, mat(new THREE.Color(`rgb(${pt.color.join(",")})`))),
+      (pt, m) => { m.position.set(pt.x, pt.h, -pt.z); m.rotation.set(pt.life * 9, pt.life * 7, 0); m.scale.setScalar(Math.min(1, pt.life * 2)); });
+    for (const [o, m] of meshes) if (m.userData.seen !== frameId) { disposeMesh(m); meshes.delete(o); }
+
+    // heroína
+    const u = heroMesh.userData, step = Math.sin(hero.walk);
+    heroMesh.position.set(hero.x, 0, 0);
+    u.legL.rotation.x = step * 0.6; u.legR.rotation.x = -step * 0.6;
+    u.cape.rotation.x = 0.15 + Math.abs(step) * 0.1;
+    heroMesh.visible = !(hero.hurt > 0 && Math.floor(hero.hurt * 30) % 2 === 0);
+
+    renderer.render(scene, camera);
+  }
+
+  // barras de vida y números que flotan, dibujados encima de la escena 3D
+  function drawOverlayBars() {
+    for (const mo of monsters) {
+      if (mo.hp >= mo.maxHp) continue;
+      const p = toScreen(mo.x, mo.r * 1.35 * 2.0 + 0.2, mo.z);
+      const q = toScreen(mo.x + mo.r, 0, mo.z);
+      const bw = Math.max(14, (q.x - p.x) * 2.2), bh = Math.max(3, bw * 0.1);
+      ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(p.x - bw / 2, p.y, bw, bh);
+      ctx.fillStyle = "#ff5050"; ctx.fillRect(p.x - bw / 2, p.y, bw * (mo.hp / mo.maxHp), bh);
+    }
+    const p = toScreen(hero.x, 1.9, 0);
+    const bw = 54, bh = 7;
+    ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(p.x - bw / 2 - 1, p.y - 1, bw + 2, bh + 2);
     ctx.fillStyle = hero.hp > 35 ? "#57d65a" : "#ff6040";
-    ctx.fillRect(p.x - bw / 2, by, bw * (hero.hp / hero.maxHp), s * 0.22);
-    // indicador de ballestas
+    ctx.fillRect(p.x - bw / 2, p.y, bw * (hero.hp / hero.maxHp), bh);
     if (hero.shooters > 1) {
-      ctx.font = `bold ${Math.max(11, s * 0.5)}px Trebuchet MS, sans-serif`;
+      ctx.font = "bold 15px Trebuchet MS, sans-serif";
       ctx.textAlign = "center"; ctx.textBaseline = "bottom"; ctx.fillStyle = "#fff";
       ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 3;
-      ctx.strokeText("x" + hero.shooters, p.x, by - 3); ctx.fillText("x" + hero.shooters, p.x, by - 3);
+      ctx.strokeText("x" + hero.shooters, p.x, p.y - 3); ctx.fillText("x" + hero.shooters, p.x, p.y - 3);
     }
   }
 
-  function drawBullet(b) {
-    const p = proj(b.x, b.z), q = proj(b.x - b.vx * 0.02, b.z - b.vz * 0.02);
-    const h = 1.1;
-    ctx.strokeStyle = "#ffcf5a"; ctx.lineWidth = Math.max(1.5, p.s * 0.12); ctx.lineCap = "round";
-    ctx.beginPath(); ctx.moveTo(q.x, q.y - h * q.s); ctx.lineTo(p.x, p.y - h * p.s); ctx.stroke();
-    ctx.fillStyle = "rgba(255,240,180,0.9)";
-    ctx.beginPath(); ctx.arc(p.x, p.y - h * p.s, Math.max(1.5, p.s * 0.09), 0, Math.PI * 2); ctx.fill();
-  }
-
-  function drawParticle(pt) {
-    const p = proj(pt.x, pt.z);
-    ctx.globalAlpha = Math.min(1, pt.life * 2);
-    ctx.fillStyle = `rgb(${pt.color.join(",")})`;
-    const r = Math.max(1.5, p.s * 0.12);
-    ctx.fillRect(p.x - r / 2, p.y - pt.h * p.s - r / 2, r, r);
-    ctx.globalAlpha = 1;
-  }
-
+  // ---------- Dibujo 2D encima (marcador, textos, botones) ----------
   function drawHUD() {
     // barra superior: "Derrota N monstruos"
     const bw = Math.min(W * 0.7, 360), bx = (W - bw) / 2, by = 30, bh = 22;
@@ -644,11 +735,11 @@
 
   function drawTexts() {
     for (const t of texts) {
-      const p = proj(t.x, t.z);
+      const p = toScreen(t.x, 2.2 + t.rise * 0.9, t.z);
       ctx.globalAlpha = Math.min(1, t.life / t.max * 2);
       ctx.font = `bold ${t.size}px Trebuchet MS, sans-serif`;
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      const y = p.y - p.s * 1.8 - t.rise * 30;
+      const y = p.y;
       ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.7)";
       ctx.strokeText(t.str, p.x, y); ctx.fillStyle = t.color; ctx.fillText(t.str, p.x, y);
       ctx.globalAlpha = 1;
@@ -656,29 +747,12 @@
   }
 
   function render() {
-    ctx.save();
-    if (shake > 0 && state === "play") ctx.translate(rand(-1, 1) * shake * 6, rand(-1, 1) * shake * 6);
-    drawWorld();
+    ctx.clearRect(0, 0, W, H);
     if (hero) {
-      // ordenar todo por profundidad (de lejos a cerca)
-      const items = [];
-      for (const d of decor) if (d.z < FAR_Z) items.push({ z: d.z, f: () => drawDecor(d), flat: d.kind === "pebble" });
-      for (const g of gates) items.push({ z: g.z, f: () => drawGate(g) });
-      for (const m of monsters) items.push({ z: m.z, f: () => drawMonster(m) });
-      for (const b of bullets) items.push({ z: b.z, f: () => drawBullet(b) });
-      for (const pt of particles) items.push({ z: pt.z, f: () => drawParticle(pt) });
-      items.push({ z: 0, f: drawHero });
-      items.sort((a, b) => (b.flat - a.flat) || (b.z - a.z));
-      for (const it of items) it.f();
-      drawTexts();
-      // velo de niebla cerca del horizonte
-      const fog = ctx.createLinearGradient(0, horizonY, 0, horizonY + H * 0.12);
-      fog.addColorStop(0, `rgba(${FOG.join(",")},0.9)`); fog.addColorStop(1, `rgba(${FOG.join(",")},0)`);
-      ctx.fillStyle = fog; ctx.fillRect(0, horizonY - 2, W, H * 0.12);
-      if (state !== "menu") drawHUD();
+      render3d();
+      if (state !== "menu") { drawOverlayBars(); drawTexts(); drawHUD(); }
       if (state === "play") drawFirePrompt();
     }
-    ctx.restore();
     drawConfetti();
   }
 
