@@ -30,6 +30,18 @@
   }
   .panel button:active { transform: translateY(3px); box-shadow: 0 1px 0 #8a5d14; }
   .stats { font-size: 15px; color: #bfe3ff; margin-top: 6px; }
+  .math { margin-top: 16px; padding: 14px 12px 6px; border-top: 2px dashed rgba(201,164,92,0.5); }
+  .math.hidden, .panel button.hidden { display: none; }
+  .math-title { font-size: 16px; color: #ffd77a; font-weight: bold; }
+  .math-q { font-size: 44px; font-weight: bold; color: #fff; margin: 6px 0 12px; letter-spacing: 2px; }
+  .math-opts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .panel .math-opts button {
+    margin: 0; padding: 12px 0; font-size: 28px; min-height: 58px;
+    background: linear-gradient(#6fc3ff, #3a86c8); color: #0b2238; box-shadow: 0 4px 0 #1d4f7a;
+  }
+  .panel .math-opts button.wrong { background: #6b3a3a; color: #e7b4b4; box-shadow: none; }
+  .panel .math-opts button.right { background: linear-gradient(#9cff9c, #43b84f); color: #0c3a12; box-shadow: 0 4px 0 #1f6b28; }
+  .math-msg { min-height: 24px; margin-top: 10px; font-size: 17px; font-weight: bold; }
 </style>
 <!-- Three.js va incluido en lib/ para jugar sin internet; si falta, se usa la copia de cdnjs -->
 <script src="lib/three.min.js"></script>
@@ -47,6 +59,7 @@
       <li>Arrastra (ratón o dedo) o usa ← → / A D para moverte.</li>
       <li>En cada <b>puerta</b> elige el lado que más te conviene: compara las dos operaciones (por ejemplo ×2 o +3) antes de pasar.</li>
       <li>Los brutos y el jefe brillan y lanzan bolas de energía: esquívalas o destrúyelas con tus flechas.</li>
+      <li>Al superar cada nivel, resuelve una operación (suma, resta, multiplicación o división) para pasar al siguiente.</li>
       <li>Derrota a todos los monstruos del nivel para avanzar. La tecla <b>M</b> (o el altavoz) quita o pone el sonido.</li>
       <li>Mantén pulsada la <b>barra espaciadora</b> (o el botón «Disparar») para disparar. Las flechas van siempre de frente: colócate delante de los monstruos.</li>
     </ul>
@@ -59,6 +72,12 @@
     <h2 id="endTitle">¡Nivel superado!</h2>
     <p id="endText"></p>
     <div class="stats" id="endStats"></div>
+    <div class="math hidden" id="mathBox">
+      <div class="math-title">Reto: resuelve la operación para pasar al siguiente nivel</div>
+      <div class="math-q" id="mathQ"></div>
+      <div class="math-opts" id="mathOpts"></div>
+      <div class="math-msg" id="mathMsg"></div>
+    </div>
     <button id="endBtn">Siguiente nivel</button>
   </div>
 </div>
@@ -597,10 +616,12 @@
       text.textContent = `Derrotaste ${target} monstruos. La próxima horda será más grande y más dura.`;
       btn.textContent = "Siguiente nivel";
       advance = true;
+      showMath();
     } else {
       title.textContent = "La horda te alcanzó";
       text.textContent = `Derrotaste ${kills} de ${target} monstruos en el nivel ${level}.`;
       btn.textContent = "Reintentar";
+      hideMath();
     }
     document.getElementById("endScreen").classList.remove("hidden");
   }
@@ -1064,8 +1085,69 @@
     Sound.startMusic();
   });
   // El botón responde en cuanto se pulsa (sin esperar al "click"), y también con Enter.
+  // ---------- Reto de matemáticas al superar un nivel ----------
+  // Números de un dígito; la operación cambia en cada nivel: suma, resta, multiplicación, división.
+  // Si se equivoca, la respuesta se marca y puede volver a intentarlo tantas veces como quiera.
+  let mathPending = false;
+  const ri = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+  function makeProblem(lv) {
+    const kind = ["+", "−", "×", "÷"][(lv - 1) % 4];
+    let a, b, ans;
+    if (kind === "+") { a = ri(1, 9); b = ri(1, 9); ans = a + b; }
+    else if (kind === "−") { a = ri(2, 9); b = ri(1, a); ans = a - b; }
+    else if (kind === "×") { a = ri(2, 9); b = ri(2, 9); ans = a * b; }
+    else { b = ri(2, 9); ans = ri(1, 9); a = b * ans; }   // a ÷ b, con resultado exacto de un dígito
+    // respuestas incorrectas cercanas y creíbles, sin repetir y nunca negativas
+    const wrong = new Set();
+    const near = [ans + 1, ans - 1, ans + 2, ans - 2, ans + 10, ans - 10, a + b, a * b, Math.abs(a - b), ans + 3];
+    for (const w of near.sort(() => Math.random() - 0.5)) {
+      if (wrong.size >= 3) break;
+      if (w >= 0 && w !== ans && Number.isInteger(w)) wrong.add(w);
+    }
+    const opts = [ans, ...wrong].sort(() => Math.random() - 0.5);
+    return { text: `${a} ${kind} ${b} = ?`, ans, opts };
+  }
+  function showMath() {
+    const pr = makeProblem(level);
+    mathPending = true;
+    document.getElementById("mathBox").classList.remove("hidden");
+    document.getElementById("endBtn").classList.add("hidden");
+    document.getElementById("mathQ").textContent = pr.text;
+    const msg = document.getElementById("mathMsg");
+    msg.textContent = ""; msg.style.color = "";
+    const box = document.getElementById("mathOpts");
+    box.textContent = "";
+    for (const o of pr.opts) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = String(o);
+      b.addEventListener("click", () => {
+        if (!mathPending) return;
+        Sound.unlock();
+        if (o === pr.ans) {
+          mathPending = false;
+          b.classList.add("right");
+          document.getElementById("mathQ").textContent = pr.text.replace("?", String(pr.ans));
+          msg.textContent = "¡Correcto! Muy bien."; msg.style.color = "#7dff8a";
+          Sound.gate(true);
+          const next = document.getElementById("endBtn");
+          next.classList.remove("hidden"); next.focus();
+        } else {
+          b.classList.add("wrong"); b.disabled = true;
+          msg.textContent = "¡Casi! Inténtalo otra vez."; msg.style.color = "#ffb347";
+          Sound.gate(false);
+        }
+      });
+      box.appendChild(b);
+    }
+  }
+  function hideMath() {
+    mathPending = false;
+    document.getElementById("mathBox").classList.add("hidden");
+    document.getElementById("endBtn").classList.remove("hidden");
+  }
+
   function continueGame() {
-    if (state !== "end") return;
+    if (state !== "end" || mathPending) return;
     Sound.unlock();
     if (advance) { level++; advance = false; }
     document.getElementById("endScreen").classList.add("hidden");
