@@ -30,6 +30,18 @@
   }
   .panel button:active { transform: translateY(3px); box-shadow: 0 1px 0 #8a5d14; }
   .stats { font-size: 15px; color: #bfe3ff; margin-top: 6px; }
+  .math { margin-top: 16px; padding: 14px 12px 6px; border-top: 2px dashed rgba(201,164,92,0.5); }
+  .math.hidden, .panel button.hidden { display: none; }
+  .math-title { font-size: 16px; color: #ffd77a; font-weight: bold; }
+  .math-q { font-size: 44px; font-weight: bold; color: #fff; margin: 6px 0 12px; letter-spacing: 2px; }
+  .math-opts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .panel .math-opts button {
+    margin: 0; padding: 12px 0; font-size: 28px; min-height: 58px;
+    background: linear-gradient(#6fc3ff, #3a86c8); color: #0b2238; box-shadow: 0 4px 0 #1d4f7a;
+  }
+  .panel .math-opts button.wrong { background: #6b3a3a; color: #e7b4b4; box-shadow: none; }
+  .panel .math-opts button.right { background: linear-gradient(#9cff9c, #43b84f); color: #0c3a12; box-shadow: 0 4px 0 #1f6b28; }
+  .math-msg { min-height: 24px; margin-top: 10px; font-size: 17px; font-weight: bold; }
 </style>
 <!-- Three.js va incluido en lib/ para jugar sin internet; si falta, se usa la copia de cdnjs -->
 <script src="lib/three.min.js"></script>
@@ -46,11 +58,22 @@
     <ul>
       <li>Arrastra (ratón o dedo) o usa ← → / A D para moverte.</li>
       <li>En cada <b>puerta</b> elige el lado que más te conviene: compara las dos operaciones (por ejemplo ×2 o +3) antes de pasar.</li>
-      <li>Los brutos y el jefe brillan y lanzan bolas de energía: esquívalas o destrúyelas con tus flechas.</li>
+      <li>Los brutos y el jefe brillan y lanzan bolas de energía: esquívalas o destrúyelas con tus flechas. Los brutos a veces embisten en línea recta: si ves el carril rojo, apártate. El jefe también lanza rocas por el aire: las flechas no las paran, así que apártate del círculo rojo.</li>
+      <li>Pausa con el botón de arriba a la izquierda, o con P o Esc.</li>
+      <li>Son 10 niveles. Al superar cada uno, resuelve una operación (suma, resta, multiplicación o división) para pasar al siguiente.</li>
+      <li>En cada nivel estrenas ballesta y empiezas con 1 más de daño: madera, hierro (explota), plata (atraviesa), oro (críticos) y diamante (congela), cada una con un segundo rango más fuerte.</li>
       <li>Derrota a todos los monstruos del nivel para avanzar. La tecla <b>M</b> (o el altavoz) quita o pone el sonido.</li>
       <li>Mantén pulsada la <b>barra espaciadora</b> (o el botón «Disparar») para disparar. Las flechas van siempre de frente: colócate delante de los monstruos.</li>
     </ul>
     <button id="startBtn">Jugar</button>
+  </div>
+</div>
+
+<div class="overlay hidden" id="pauseScreen">
+  <div class="panel">
+    <h2>Pausa</h2>
+    <p>El juego está detenido. Pulsa P, Esc o el botón para seguir.</p>
+    <button id="resumeBtn">Continuar</button>
   </div>
 </div>
 
@@ -59,6 +82,12 @@
     <h2 id="endTitle">¡Nivel superado!</h2>
     <p id="endText"></p>
     <div class="stats" id="endStats"></div>
+    <div class="math hidden" id="mathBox">
+      <div class="math-title" id="mathTitle">Reto: resuelve la operación para pasar al siguiente nivel</div>
+      <div class="math-q" id="mathQ"></div>
+      <div class="math-opts" id="mathOpts"></div>
+      <div class="math-msg" id="mathMsg"></div>
+    </div>
     <button id="endBtn">Siguiente nivel</button>
   </div>
 </div>
@@ -101,8 +130,16 @@
   // hacia donde está la heroína. Se esquivan moviéndose y se destruyen con flechas.
   const CASTERS = {
     bruto: { every: [4.5, 7], charge: 0.7, speed: 7.5, dmg: 7, spread: 0,   color: 0xb46bff },
-    jefe:  { every: [2.5, 3.5], charge: 0.8, speed: 8.5, dmg: 12, spread: 0.9, color: 0xffa020 },
+    jefe:  { every: [2.5, 3.5], charge: 0.8, speed: 8.5, dmg: 12, spread: 0.9, color: 0xffa020, lob: true },
   };
+  // El jefe alterna el abanico con una roca en parábola: va por el aire, las flechas
+  // no la tocan, y cae donde estaba la heroína (un círculo rojo marca el sitio).
+  // Solo se esquiva moviéndose.
+  // Embestida de los brutos (los enemigos medianos): se paran, brillan en rojo y
+  // corren en línea recta hacia delante. Un carril rojo en el suelo marca por dónde
+  // pasarán; si la heroína se aparta, pasan de largo.
+  const DASH = { windup: 0.75, speed: 8, hitW: 0.3 };
+  const LOB = { time: 1.5, height: 4, dmg: 15, radius: 0.9, color: 0xff3b2f };
 
   // Puertas didácticas: las dos opciones cambian la misma estadística con
   // operaciones distintas (+2, x2, -1, ÷2...), para comparar cuál conviene más.
@@ -126,6 +163,25 @@
   let state = "menu";   // menu | play | end
   let level = 1;
   const BASE = { shooters: 1, rate: 4, dmg: 1 };
+  const MAX_LEVEL = 10;
+  // Una ballesta por nivel: 5 materiales, y cada uno con un segundo rango más fuerte
+  // (madera barnizada, hierro templado, plata pulida, oro labrado, diamante tallado).
+  // mat: 0 madera, 1 hierro, 2 plata, 3 oro, 4 diamante · plus: segundo rango.
+  // Con cada nivel el daño inicial también sube 1.
+  const TIERS = [
+    { name: "Madera",           mat: 0, plus: false, bow: 0x6b4a2a, arrow: 0xffd25a, text: "#ffffff", desc: "una ballesta sencilla para empezar" },
+    { name: "Madera barnizada", mat: 0, plus: true,  bow: 0x8a5a2b, arrow: 0xffe07a, text: "#ffffff", desc: "más resistente y con más daño" },
+    { name: "Hierro",           mat: 1, plus: false, bow: 0x8a9099, arrow: 0xff7a2a, text: "#ffb070", desc: "sus flechas explotan" },
+    { name: "Hierro templado",  mat: 1, plus: true,  bow: 0x5d6670, arrow: 0xff5a1a, text: "#ff9a50", desc: "explosiones más grandes" },
+    { name: "Plata",            mat: 2, plus: false, bow: 0xc8ced6, arrow: 0xe8f0ff, text: "#e8f0ff", desc: "sus flechas atraviesan a un enemigo" },
+    { name: "Plata pulida",     mat: 2, plus: true,  bow: 0xe6ecf4, arrow: 0xffffff, text: "#ffffff", desc: "sus flechas atraviesan a dos enemigos" },
+    { name: "Oro",              mat: 3, plus: false, bow: 0xf2c230, arrow: 0xfff07a, text: "#ffe680", desc: "brilla y hace golpes críticos" },
+    { name: "Oro labrado",      mat: 3, plus: true,  bow: 0xffd84a, arrow: 0xfff6a0, text: "#fff0a0", desc: "más golpes críticos" },
+    { name: "Diamante",         mat: 4, plus: false, bow: 0x9fe8ff, arrow: 0xbff4ff, text: "#bff4ff", desc: "congela a los enemigos" },
+    { name: "Diamante tallado", mat: 4, plus: true,  bow: 0xd8f8ff, arrow: 0xe8fcff, text: "#e8fcff", desc: "congela más tiempo y, al romperse, el hielo daña a los de al lado" },
+  ];
+  const tierOf = lv => Math.min(Math.max(lv, 1), MAX_LEVEL) - 1;
+  const bow = () => TIERS[tierOf(level)];
   let carry = { ...BASE };
   // Solo se dispara mientras se mantiene ESPACIO (o el botón táctil).
   let spaceHeld = false, touchFire = null, queuedShot = false, everFired = false;
@@ -134,13 +190,14 @@
   let hero, monsters, bullets, decor, gates, particles, texts;
   let kills, target, spawned, spawnTimer, gateTimer, decorTimer, time, shake, travel;
 
-  let nextGateStat = "shooters", shots = [];
+  let nextGateStat = "shooters", shots = [], lobs = [];
   function newLevel() {
     nextGateStat = Math.random() < 0.5 ? "shooters" : "dmg";
-    // cada nivel empieza con la ballesta básica: hay que mejorarla eligiendo bien las puertas
+    // cada nivel empieza con 1 ballesta y el daño de su arma (nivel 1 = 1, nivel 2 = 2...)
     spaceHeld = false; touchFire = null; queuedShot = false;
-    hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: carry.shooters, rate: carry.rate, dmg: carry.dmg, ideal: { shooters: carry.shooters, dmg: carry.dmg }, cd: 0, hurt: 0, walk: 0 };
-    monsters = []; bullets = []; gates = []; particles = []; texts = []; shots = [];
+    const startDmg = carry.dmg + tierOf(level);
+    hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: carry.shooters, rate: carry.rate, dmg: startDmg, ideal: { shooters: carry.shooters, dmg: startDmg }, cd: 0, hurt: 0, walk: 0 };
+    monsters = []; bullets = []; gates = []; particles = []; texts = []; shots = []; lobs = [];
     kills = 0; spawned = 0; spawnTimer = 0.5; gateTimer = 2; decorTimer = 0; time = 0; shake = 0; travel = 0;
     target = 40 + level * 15;
     decor = [];
@@ -178,8 +235,9 @@
     monsters.push({
       type, x: rand(-ROAD_W + 0.6, ROAD_W - 0.6), z: FAR_Z - rand(0, 6),
       hp, maxHp: hp, speed: base.speed * rand(0.9, 1.15), r: base.r, dmg: base.dmg,
-      color: base.color, eye: base.eye, phase: Math.random() * 6, flash: 0,
+      color: base.color, eye: base.eye, phase: Math.random() * 6, flash: 0, frozen: 0,
       castIn: CASTERS[type] ? rand(1.5, CASTERS[type].every[1]) : 0, charging: 0,
+      dashIn: type === "bruto" ? rand(0.3, 2.5) : 0, windup: 0, dash: false, lane: {},
     });
     spawned++;
   }
@@ -275,6 +333,12 @@
       }
     }
     let lastShot = 0;
+    const lastFx = {};
+    function throttle(key, gap) {
+      if (!ac) return false;
+      if (ac.currentTime - (lastFx[key] || 0) < gap) return false;
+      lastFx[key] = ac.currentTime; return true;
+    }
     return {
       startMusic() {
         if (!ensure()) return;
@@ -294,6 +358,8 @@
       },
       unlock: ensure,
       get muted() { return muted; },
+      // detiene todo el audio (música incluida) mientras el juego está en pausa
+      pause(on) { if (ac) { if (on) ac.suspend(); else ac.resume(); } },
       toggleMute() {
         muted = !muted;
         try { localStorage.setItem("horda-mute", muted ? "1" : "0"); } catch (e) {}
@@ -331,6 +397,16 @@
         tone({ type: "sine", freq: low ? 180 : 300, freqEnd: low ? 520 : 800, dur: 0.25, vol: 0.05 });
         noise({ dur: 0.2, vol: 0.03, freq: low ? 600 : 1200, freqEnd: 3000 });
       },
+      // efectos de impacto de cada rango de ballesta (suaves y limitados para no saturar)
+      growl() { tone({ type: "sawtooth", freq: 95, freqEnd: 70, dur: 0.5, vol: 0.05, filter: 500 }); },
+      stomp() { noise({ dur: 0.25, vol: 0.06, freq: 220, type: "lowpass" }); tone({ freq: 70, freqEnd: 40, dur: 0.2, vol: 0.06 }); },
+      lob() { tone({ type: "sine", freq: 140, freqEnd: 70, dur: 0.3, vol: 0.06 }); noise({ dur: 0.35, vol: 0.03, freq: 500, freqEnd: 1500 }); },
+      boom(big) { if (big) { noise({ dur: 0.35, vol: 0.09, freq: 180, type: "lowpass" }); tone({ freq: 90, freqEnd: 35, dur: 0.3, vol: 0.08 }); return; }
+        if (throttle("boom", 0.08)) { noise({ dur: 0.18, vol: 0.07, freq: 260, type: "lowpass" }); tone({ freq: 120, freqEnd: 50, dur: 0.15, vol: 0.06 }); } },
+      shine() { if (throttle("shine", 0.1)) [1568, 2093, 2637].forEach((f, i) => tone({ type: "triangle", freq: f, dur: 0.12, vol: 0.025, delay: i * 0.04 })); },
+      freeze() { if (throttle("freeze", 0.09)) { tone({ type: "sine", freq: 2400, freqEnd: 1600, dur: 0.08, vol: 0.025 }); noise({ dur: 0.08, vol: 0.02, freq: 6000, type: "highpass" }); } },
+      shatter() { if (throttle("shatter", 0.06)) { noise({ dur: 0.25, vol: 0.06, freq: 4500, q: 2 }); [2793, 3520, 2349].forEach((f, i) => tone({ type: "triangle", freq: f, dur: 0.1, vol: 0.025, delay: i * 0.05 })); } },
+      upgrade() { [523, 659, 784, 1047, 1319].forEach((f, i) => tone({ type: "triangle", freq: f, dur: 0.25, vol: 0.06, delay: i * 0.08 })); },
       pop() { tone({ type: "triangle", freq: 1200, freqEnd: 600, dur: 0.06, vol: 0.035 }); },
       hurt() { tone({ type: "sawtooth", freq: 220, freqEnd: 110, dur: 0.2, vol: 0.06, filter: 900 }); },
       gate(good) {
@@ -365,6 +441,7 @@
     keys[e.key.toLowerCase()] = true;
     Sound.unlock();
     if (e.key.toLowerCase() === "m" && !e.repeat) Sound.toggleMute();
+    if ((e.key.toLowerCase() === "p" || e.key === "Escape") && !e.repeat) togglePause();
     if (e.code === "Space") {
       e.preventDefault();
       if (state === "play" && !e.repeat) { spaceHeld = true; queuedShot = true; }
@@ -379,6 +456,7 @@
   canvas.addEventListener("pointerdown", e => {
     Sound.unlock();
     if (inMuteButton(e.clientX, e.clientY)) { Sound.toggleMute(); return; }
+    if (inPauseButton(e.clientX, e.clientY)) { togglePause(); return; }
     if (state === "play" && inFireButton(e.clientX, e.clientY)) {
       touchFire = e.pointerId; queuedShot = true; canvas.setPointerCapture(e.pointerId); return;
     }
@@ -396,6 +474,24 @@
   // botón táctil para disparar (para quien no tiene teclado): se mantiene pulsado
   function fireButtonRect() { const w = 120, h = 64; return { x: W - w - 14, y: H - h - 14, w, h }; }
   function muteButtonRect() { return { x: W - 52, y: 8, w: 44, h: 44 }; }
+  function pauseButtonRect() { return { x: 8, y: 8, w: 44, h: 44 }; }
+  function inPauseButton(x, y) { const r = pauseButtonRect(); return state === "play" && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
+
+  // ---------- Pausa ----------
+  function setPause(on) {
+    if (on && state !== "play") return;
+    if (!on && state !== "pause") return;
+    state = on ? "pause" : "play";
+    spaceHeld = false; touchFire = null; queuedShot = false; dragging = false;
+    for (const k in keys) keys[k] = false;
+    document.getElementById("pauseScreen").classList.toggle("hidden", !on);
+    Sound.pause(on);
+    if (!on) last = performance.now();
+  }
+  function togglePause() { setPause(state === "play"); }
+  // si se cambia de pestaña o de ventana a mitad de partida, se pausa solo
+  document.addEventListener("visibilitychange", () => { if (document.hidden) setPause(true); });
+  window.addEventListener("blur", () => setPause(true));
   function inMuteButton(x, y) { const r = muteButtonRect(); return state !== "menu" && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
   function inFireButton(x, y) { const r = fireButtonRect(); return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 
@@ -472,7 +568,8 @@
       const n = hero.shooters;
       for (let i = 0; i < n; i++) {
         const ox = hero.x + (i - (n - 1) / 2) * LANE_GAP;
-        bullets.push({ x: ox, z: 0.4, vx: 0, vz: 30, life: 1.6 });
+        const t = bow();
+        bullets.push({ x: ox, z: 0.4, vx: 0, vz: 30, life: 1.6, pierce: t.mat === 2 ? (t.plus ? 2 : 1) : 0, hit: null });
       }
     }
 
@@ -480,11 +577,12 @@
     for (const b of bullets) {
       b.x += b.vx * dt; b.z += b.vz * dt; b.life -= dt;
       for (const m of monsters) {
-        if (m.hp <= 0) continue;
+        if (m.hp <= 0 || (b.hit && b.hit.has(m))) continue;
         if (Math.abs(m.z - b.z) < 0.5 + m.r * 0.4 && Math.abs(m.x - b.x) < m.r + 0.1) {
-          m.hp -= hero.dmg; m.flash = 0.08; b.life = 0;
-          addText(String(hero.dmg), m.x, m.z, "#fff", 0.6, 16);
-          if (m.hp <= 0) killMonster(m);
+          // plata: la flecha sigue de largo y atraviesa a uno (o dos) enemigos más
+          if (b.pierce > 0) { b.pierce--; (b.hit = b.hit || new Set()).add(m); }
+          else b.life = 0;
+          arrowHit(m);
           break;
         }
       }
@@ -513,13 +611,44 @@
     }
     shots = shots.filter(sh => !sh.dead && sh.z > -2);
 
+    // Rocas del jefe: vuelan en parábola y no se pueden destruir; al caer hieren si la heroína sigue ahí
+    for (const lb of lobs) {
+      lb.t += dt / LOB.time;
+      if (lb.t >= 1 && !lb.done) {
+        lb.done = true;
+        burst(lb.tx, lb.tz, [150, 110, 80], 16, 1.2);
+        Sound.boom(true);
+        if (Math.abs(hero.x - lb.tx) < LOB.radius) {
+          hero.hp -= LOB.dmg; hero.hurt = 0.3; shake = 0.9;
+          Sound.hurt();
+          addText("-" + LOB.dmg, hero.x, 0.4, "#ff6b6b", 1, 22);
+        }
+      }
+    }
+    lobs = lobs.filter(lb => !lb.done);
+
     // Monstruos
     for (const m of monsters) {
       if (m.hp <= 0) continue;
       m.flash = Math.max(0, m.flash - dt);
-      m.z -= (m.speed + SCROLL * 0.35) * dt;
-      // se acercan a la heroína cuando están cerca
-      if (m.z < 14) m.x += Math.sign(hero.x - m.x) * Math.min(Math.abs(hero.x - m.x), dt * m.speed * 0.9);
+      m.frozen = Math.max(0, m.frozen - dt);
+      const slow = m.frozen > 0 ? 0.35 : 1;   // congelado por la ballesta de cristal
+      if (m.dash) {                                   // embistiendo: recto, sin girar
+        m.z -= DASH.speed * slow * dt;
+        if (Math.random() < dt * 20) particles.push({ x: m.x + rand(-0.4, 0.4), z: m.z + 0.3, h: 0.1, vx: rand(-1, 1), vz: rand(1, 3), vh: rand(1, 3), life: 0.5, color: [170, 140, 100] });
+      } else if (m.windup > 0) {                      // se prepara: se queda quieto
+        m.z -= SCROLL * 0.35 * dt;
+        if ((m.windup -= dt * (m.frozen > 0 ? 0.5 : 1)) <= 0) { m.dash = true; Sound.stomp(); }
+      } else {
+        m.z -= (m.speed * slow + SCROLL * 0.35) * dt;
+        // se acercan a la heroína cuando están cerca
+        if (m.z < 14) m.x += Math.sign(hero.x - m.x) * Math.min(Math.abs(hero.x - m.x), dt * m.speed * slow * 0.9);
+        if (m.dashIn > 0 && m.z > 5 && m.z < 12 && m.charging <= 0 && m.frozen <= 0 && (m.dashIn -= dt) <= 0) {
+          m.windup = DASH.windup;
+          addText("¡!", m.x, m.z, "#ff5040", DASH.windup, 30);
+          Sound.growl();
+        }
+      }
       // pequeña repulsión entre monstruos
       for (const o of monsters) {
         if (o === m || o.hp <= 0) continue;
@@ -528,10 +657,15 @@
       }
       m.x = Math.max(-ROAD_W + 0.3, Math.min(ROAD_W - 0.3, m.x));
       const cast = CASTERS[m.type];
-      if (cast && m.z > 6 && m.z < 30) {
+      if (cast && !m.dash && m.windup <= 0 && m.z > 6 && m.z < 30) {
         if (m.charging > 0) {
           m.charging -= dt;
-          if (m.charging <= 0) {
+          if (m.charging <= 0 && cast.lob && (m.lobNext = !m.lobNext)) {
+            // roca en parábola hacia donde está la heroína ahora
+            lobs.push({ sx: m.x, sz: m.z - m.r, tx: hero.x, tz: 0, t: 0 });
+            Sound.lob();
+            m.castIn = rand(cast.every[0], cast.every[1]);
+          } else if (m.charging <= 0) {
             // sale hacia donde está la heroína ahora; el jefe lanza tres en abanico
             const angles = cast.spread ? [-cast.spread, 0, cast.spread] : [0];
             for (const a of angles) {
@@ -544,7 +678,18 @@
           }
         } else if ((m.castIn -= dt) <= 0) m.charging = cast.charge;
       }
-      if (m.z < 0.6) {
+      if (m.dash && m.z < -1.5) {                    // pasó de largo: ¡esquivado!
+        m.hp = 0; kills++;
+        addText("¡Esquivado!", hero.x, 1.5, "#7dff8a", 1.2, 22);
+      } else if (m.dash) {
+        if (m.z < 0.6 && m.z > -0.6 && Math.abs(m.x - hero.x) < m.r + DASH.hitW) {
+          hero.hp -= m.dmg; hero.hurt = 0.3; shake = 1;
+          Sound.hurt();
+          addText("-" + m.dmg, hero.x, 0.4, "#ff6b6b", 1, 22);
+          burst(m.x, m.z, m.color, 14);
+          m.hp = 0; kills++;
+        }
+      } else if (m.z < 0.6) {
         if (Math.abs(m.x - hero.x) < m.r + 0.4 || m.z < -0.8) {
           hero.hp -= m.dmg; hero.hurt = 0.3; shake = 1;
           Sound.hurt();
@@ -567,15 +712,58 @@
     else if (kills >= target) finish(true);
   }
 
+  // Impacto de una flecha según el rango de la ballesta
+  function arrowHit(m) {
+    const t = bow();
+    let dmg = hero.dmg;
+    if (t.mat === 3 && Math.random() < (t.plus ? 0.3 : 0.2)) {   // oro: brillo y crítico x2
+      dmg *= 2;
+      addText("¡x2!", m.x, m.z + 0.3, "#ffe680", 0.8, 20);
+      sparkle(m.x, m.z, 10);
+      Sound.shine();
+    } else if (t.mat === 3) sparkle(m.x, m.z, 3);
+    if (t.mat === 2) sparkle(m.x, m.z, 2, [230, 240, 255]);      // plata: destello al atravesar
+    m.hp -= dmg; m.flash = 0.08;
+    addText(String(dmg), m.x, m.z, t.text, 0.6, 16);
+    if (t.mat === 1) {                                           // hierro: la flecha explota
+      burst(m.x, m.z, [255, 140, 40], t.plus ? 12 : 8, t.plus ? 1.5 : 1.2);
+      Sound.boom();
+      const splash = Math.max(1, Math.round(hero.dmg * (t.plus ? 0.45 : 0.3)));
+      const reach = t.plus ? 1.5 : 1.1;
+      for (const o of monsters) {
+        if (o === m || o.hp <= 0) continue;
+        if (Math.hypot(o.x - m.x, o.z - m.z) < reach) { o.hp -= splash; o.flash = 0.08; if (o.hp <= 0) killMonster(o); }
+      }
+    }
+    if (t.mat === 4) {                                           // diamante: congela; si muere congelado, se rompe
+      m.frozen = t.plus ? 2 : 1.2;
+      Sound.freeze();
+    }
+    if (m.hp <= 0) killMonster(m);
+  }
+  function sparkle(x, z, n, color = [255, 236, 140]) {
+    for (let i = 0; i < n; i++) particles.push({ x: x + rand(-0.4, 0.4), z, h: rand(0.6, 1.8), vx: rand(-1, 1), vz: rand(-1, 1), vh: rand(1, 3), life: rand(0.4, 0.8), color, glow: true });
+  }
+
   function killMonster(m) {
     kills++;
     Sound.death(m.type);
-    burst(m.x, m.z, m.color, m.type === "jefe" ? 50 : 12);
+    if (m.frozen > 0) {                                   // se rompe en trozos de hielo
+      burst(m.x, m.z, [190, 240, 255], m.type === "jefe" ? 50 : 18);
+      Sound.shatter();
+      // diamante tallado: los trozos de hielo dañan a los monstruos de al lado
+      if (bow().mat === 4 && bow().plus) {
+        for (const o of monsters) {
+          if (o === m || o.hp <= 0) continue;
+          if (Math.hypot(o.x - m.x, o.z - m.z) < 1.3) { o.hp -= hero.dmg; o.flash = 0.08; o.frozen = Math.max(o.frozen, 0.8); if (o.hp <= 0) killMonster(o); }
+        }
+      }
+    } else burst(m.x, m.z, m.color, m.type === "jefe" ? 50 : 12);
     if (m.type === "jefe") { shake = 1.2; addText("¡JEFE DERROTADO!", m.x, m.z, "#ffd77a", 1.8, 30); }
   }
-  function burst(x, z, color, n) {
+  function burst(x, z, color, n, k = 1) {
     for (let i = 0; i < n; i++) {
-      particles.push({ x, z, h: rand(0.2, 0.8), vx: rand(-3, 3), vz: rand(-3, 3), vh: rand(2, 7), life: rand(0.4, 0.9), color });
+      particles.push({ x, z, h: rand(0.2, 0.8), vx: rand(-3, 3) * k, vz: rand(-3, 3) * k, vh: rand(2, 7) * k, life: rand(0.4, 0.9), color, glow: k > 1 });
     }
   }
   function addText(str, x, z, color, life, size) { texts.push({ str, x, z, color, life, max: life, size, rise: 0 }); }
@@ -592,15 +780,23 @@
     const btn = document.getElementById("endBtn");
     document.getElementById("endStats").textContent =
       `Ballestas: ${hero.shooters} · Daño: ${hero.dmg}`;
-    if (win) {
+    if (win && level >= MAX_LEVEL) {
+      title.textContent = "¡Aventura completada!";
+      text.textContent = `Superaste los ${MAX_LEVEL} niveles de la Senda de la Horda con tu ballesta de ${bow().name.toLowerCase()}.`;
+      btn.textContent = "Jugar de nuevo";
+      advance = true;
+      showMath();
+    } else if (win) {
       title.textContent = `¡Nivel ${level} superado!`;
       text.textContent = `Derrotaste ${target} monstruos. La próxima horda será más grande y más dura.`;
       btn.textContent = "Siguiente nivel";
       advance = true;
+      showMath();
     } else {
       title.textContent = "La horda te alcanzó";
       text.textContent = `Derrotaste ${kills} de ${target} monstruos en el nivel ${level}.`;
       btn.textContent = "Reintentar";
+      hideMath();
     }
     document.getElementById("endScreen").classList.remove("hidden");
   }
@@ -682,7 +878,16 @@
     skin: mat(0xf0c9a0), hair: mat(0xe3a63b), tunic: mat(0x2f6fb5), cape: mat(0x8a2333),
     boots: mat(0x3b2c22), belt: mat(0xc9a45c), wood: mat(0x6b4a2a), string: mat(0xdddddd),
     eyeWhite: mat(0xffffff), pupil: mat(0x1a1010), horn: mat(0xebe1c8),
+    pants: mat(0x4a3a2c), bootCuff: mat(0x5a4330), leather: mat(0x7a4f2c), gold: mat(0xd9a93a),
+    skinDark: mat(0xe0aa80), band: mat(0x3f9b5a), fletch: mat(0xd8473a),
+    metal: mat(0x9aa1aa), armor: mat(0x3b3f4a), bossCape: mat(0x2a1430),
     arrow: new THREE.MeshBasicMaterial({ color: 0xffd25a }),
+    bowTier: TIERS.map(t => new THREE.MeshLambertMaterial({ color: t.bow, emissive: t.mat >= 2 ? t.bow : 0x000000, emissiveIntensity: t.mat === 4 ? 0.5 : (t.plus ? 0.35 : 0.2), transparent: t.mat === 4, opacity: t.mat === 4 ? 0.85 : 1 })),
+    arrowTier: TIERS.map(t => new THREE.MeshBasicMaterial({ color: t.arrow })),
+    glowParticle: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    lobRock: new THREE.MeshLambertMaterial({ color: 0x7a5a44, emissive: 0xff3b2f, emissiveIntensity: 0.35 }),
+    lobRing: new THREE.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }),
+    lobFill: new THREE.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }),
     gatePanel: new THREE.MeshLambertMaterial({ color: 0x4a96eb, transparent: true, opacity: 0.38, depthWrite: false }),
     gateWorse: new THREE.MeshLambertMaterial({ color: 0xeb5a5a, transparent: true, opacity: 0.38, depthWrite: false }),
     gatePicked: new THREE.MeshLambertMaterial({ color: 0x78e68c, transparent: true, opacity: 0.45, depthWrite: false }),
@@ -692,8 +897,12 @@
   const G = {
     box: new THREE.BoxGeometry(1, 1, 1),
     sphere: new THREE.SphereGeometry(1, 16, 12),
+    ring: new THREE.RingGeometry(0.85, 1, 32),
+    disc: new THREE.CircleGeometry(1, 32),
     cone: new THREE.ConeGeometry(1, 1, 8),
     cyl: new THREE.CylinderGeometry(1, 1, 1, 10),
+    cylT: new THREE.CylinderGeometry(0.8, 1, 1, 10),
+    torus: new THREE.TorusGeometry(1, 0.22, 6, 18),
     rock: new THREE.DodecahedronGeometry(1, 0),
     arrow: new THREE.CylinderGeometry(0.04, 0.04, 0.9, 5),
     particle: new THREE.BoxGeometry(0.14, 0.14, 0.14),
@@ -743,46 +952,232 @@
     return makePebble(d.s);
   }
 
+  // ---- heroína y monstruos ----
+  // Las piernas y los brazos cuelgan de un "pivote" en la cadera o el hombro para
+  // que la animación los mueva desde la articulación.
+  function pivot(parent, x, y, z) { const p = new THREE.Group(); p.position.set(x, y, z); parent.add(p); return p; }
+  function detail(geo, material, sx, sy, sz, x, y, z, parent) {   // piezas pequeñas: sin sombra
+    const m = part(geo, material, sx, sy, sz, x, y, z, parent); m.castShadow = false; return m;
+  }
+  function rot(m, x, y, z) { m.rotation.set(x || 0, y || 0, z || 0); return m; }
+
   function makeHero() {
     const g = new THREE.Group();
-    const legL = part(G.box, M.boots, 0.16, 0.5, 0.18, -0.12, 0.25, 0, g);
-    const legR = part(G.box, M.boots, 0.16, 0.5, 0.18, 0.12, 0.25, 0, g);
-    part(G.cyl, M.tunic, 0.26, 0.6, 0.2, 0, 0.8, 0, g);
-    part(G.box, M.belt, 0.5, 0.08, 0.38, 0, 0.55, 0, g);
-    const cape = part(G.box, M.cape, 0.5, 0.75, 0.06, 0, 0.75, 0.2, g);
-    part(G.sphere, M.skin, 0.2, 0.2, 0.2, 0, 1.3, 0, g);
-    part(G.sphere, M.hair, 0.21, 0.19, 0.21, 0, 1.36, 0.03, g);
-    part(G.box, M.hair, 0.12, 0.35, 0.08, 0, 1.1, 0.19, g);
-    // ballesta apuntando al frente
-    const bow = new THREE.Group(); bow.position.set(0.28, 0.95, -0.2); g.add(bow);
-    part(G.box, M.wood, 0.08, 0.08, 0.6, 0, 0, -0.1, bow);
-    part(G.box, M.wood, 0.6, 0.06, 0.06, 0, 0.02, -0.35, bow);
-    part(G.box, M.string, 0.56, 0.02, 0.02, 0, 0.02, -0.25, bow);
-    g.userData = { legL, legR, cape };
+    // piernas: pantalón, bota con vuelta
+    const legs = [];
+    for (const sd of [-1, 1]) {
+      const p = pivot(g, sd * 0.11, 0.62, 0);
+      part(G.cylT, M.pants, 0.085, 0.34, 0.085, 0, -0.17, 0, p);
+      part(G.cylT, M.boots, 0.09, 0.26, 0.09, 0, -0.45, 0, p);
+      detail(G.torus, M.bootCuff, 0.1, 0.1, 0.12, 0, -0.33, 0, p).rotation.x = Math.PI / 2;
+      part(G.box, M.boots, 0.15, 0.08, 0.24, 0, -0.58, -0.04, p);
+      legs.push(p);
+    }
+    // túnica con falda abierta, cinturón con hebilla y bolsa
+    part(G.cylT, M.tunic, 0.25, 0.32, 0.2, 0, 0.66, 0, g);
+    part(G.cyl, M.tunic, 0.21, 0.42, 0.17, 0, 0.96, 0, g);
+    detail(G.torus, M.belt, 0.23, 0.18, 0.06, 0, 0.8, 0, g).rotation.x = Math.PI / 2;
+    detail(G.box, M.gold, 0.08, 0.07, 0.03, 0, 0.8, -0.19, g);
+    detail(G.box, M.leather, 0.1, 0.12, 0.08, 0.2, 0.74, 0.06, g);
+    // correa cruzada del carcaj
+    rot(detail(G.box, M.leather, 0.06, 0.62, 0.42, 0, 1.0, 0, g), 0, 0, 0.6);
+    // hombreras de cuero
+    for (const sd of [-1, 1]) part(G.sphere, M.leather, 0.11, 0.08, 0.11, sd * 0.22, 1.15, 0, g);
+    // brazos estirados sujetando la ballesta
+    for (const sd of [-1, 1]) {
+      const p = rot(pivot(g, sd * 0.24, 1.12, 0), 1.3, 0, sd * 0.25);
+      part(G.cyl, M.tunic, 0.06, 0.22, 0.06, 0, -0.11, 0, p);
+      part(G.cyl, M.skin, 0.05, 0.2, 0.05, 0, -0.3, 0, p);
+      part(G.sphere, M.leather, 0.065, 0.065, 0.065, 0, -0.42, 0, p);
+    }
+    // cuello, cabeza, cara y pelo con coleta
+    part(G.cyl, M.skin, 0.06, 0.08, 0.06, 0, 1.22, 0, g);
+    part(G.sphere, M.skin, 0.19, 0.21, 0.19, 0, 1.38, 0, g);
+    for (const sd of [-1, 1]) {
+      detail(G.sphere, M.pupil, 0.028, 0.035, 0.02, sd * 0.07, 1.4, -0.175, g);
+      detail(G.sphere, M.skin, 0.03, 0.03, 0.03, sd * 0.18, 1.38, 0, g);              // orejas
+    }
+    detail(G.sphere, M.skinDark, 0.025, 0.03, 0.03, 0, 1.35, -0.19, g);              // nariz
+    part(G.sphere, M.hair, 0.205, 0.19, 0.205, 0, 1.45, 0.03, g);
+    detail(G.torus, M.band, 0.2, 0.2, 0.2, 0, 1.47, 0.01, g).rotation.x = Math.PI / 2 + 0.15;
+    let tail = 0.2;
+    for (let i = 0; i < 4; i++) part(G.sphere, M.hair, 0.09 - i * 0.012, 0.11, 0.09 - i * 0.012, 0, 1.42 - i * 0.12, tail += 0.03, g);
+    // carcaj a la espalda con flechas
+    const q = rot(pivot(g, -0.1, 1.0, 0.2), 0.15, 0, -0.35);
+    part(G.cyl, M.leather, 0.09, 0.5, 0.09, 0, 0, 0, q);
+    detail(G.torus, M.gold, 0.095, 0.095, 0.12, 0, 0.22, 0, q).rotation.x = Math.PI / 2;
+    for (const [ax, az] of [[-0.03, 0.02], [0.03, -0.02], [0, 0.04]]) {
+      detail(G.cyl, M.wood, 0.012, 0.2, 0.012, ax, 0.33, az, q);
+      detail(G.cone, M.fletch, 0.035, 0.08, 0.035, ax, 0.45, az, q);
+    }
+    // capa con broche
+    const cape = part(G.box, M.cape, 0.46, 0.8, 0.04, 0, 0.78, 0.25, g);
+    for (const sd of [-1, 1]) detail(G.sphere, M.gold, 0.04, 0.04, 0.04, sd * 0.16, 1.17, 0.14, g);
+    // ballesta apuntando al frente: culata, arco curvo, cuerda, virote y gema
+    const bowG = pivot(g, 0, 1.0, -0.42);
+    const stock = part(G.box, M.wood, 0.07, 0.08, 0.62, 0, 0, 0, bowG);
+    const limbs = [];
+    for (const sd of [-1, 1]) {
+      limbs.push(rot(part(G.box, M.wood, 0.34, 0.05, 0.06, sd * 0.16, 0.03, -0.28, bowG), 0, sd * 0.35, 0));
+      detail(G.sphere, M.gold, 0.03, 0.03, 0.03, sd * 0.31, 0.03, -0.2, bowG);
+    }
+    detail(G.box, M.string, 0.56, 0.015, 0.015, 0, 0.03, -0.14, bowG);
+    detail(G.cyl, M.wood, 0.015, 0.4, 0.015, 0, 0.07, -0.2, bowG).rotation.x = Math.PI / 2;
+    const gem = detail(G.sphere, M.wood, 0.05, 0.05, 0.05, 0, 0.09, -0.3, bowG);
+    g.userData = { legL: legs[0], legR: legs[1], cape, bowParts: [stock, ...limbs], gem };
     return g;
   }
   const heroMesh = makeHero();
   scene.add(heroMesh);
 
+  // Cada tipo de monstruo tiene su propio cuerpo; además, cada uno sale con
+  // pequeñas diferencias (tamaño, tono, armas y adornos) para que no parezcan iguales.
+  const MON_MATS = {};
+  function monMats(type) {
+    if (MON_MATS[type]) return MON_MATS[type];
+    const c = MONSTERS[type].color;
+    const rgb = k => new THREE.Color(`rgb(${c.map(v => Math.min(255, (v * k) | 0)).join(",")})`);
+    MON_MATS[type] = {
+      dark: mat(rgb(0.6)), light: mat(rgb(1.3)),
+      eye: new THREE.MeshBasicMaterial({ color: new THREE.Color(MONSTERS[type].eye) }),
+    };
+    for (const v of Object.values(MON_MATS[type])) SHARED_MATS.add(v);   // se reutilizan
+    return MON_MATS[type];
+  }
+  function monsterBody(m) {
+    const c = m.color, k = rand(0.85, 1.12);
+    return mat(new THREE.Color(`rgb(${c.map(v => Math.min(255, (v * k) | 0)).join(",")})`));
+  }
+  function addLimbs(g, o) {   // piernas y brazos genéricos
+    const L = {};
+    for (const sd of [-1, 1]) {
+      const leg = pivot(g, sd * o.hipX, o.hipY, 0);
+      part(G.cylT, o.legMat, o.legR, o.hipY * 0.6, o.legR, 0, -o.hipY * 0.3, 0, leg);
+      part(G.cylT, o.legMat, o.legR * 0.8, o.hipY * 0.45, o.legR * 0.8, 0, -o.hipY * 0.72, 0.02, leg);
+      part(G.box, o.footMat, o.legR * 2.2, 0.08, o.legR * 3, 0, -o.hipY + 0.04, 0.06, leg);
+      const arm = pivot(g, sd * o.shX, o.shY, 0);
+      arm.rotation.z = sd * 0.12;
+      part(G.cylT, o.armMat, o.armR, o.armLen, o.armR, 0, -o.armLen / 2, 0, arm);
+      const hand = part(G.sphere, o.handMat || o.armMat, o.armR * 1.4, o.armR * 1.4, o.armR * 1.4, 0, -o.armLen, 0.02, arm);
+      L[sd < 0 ? "legL" : "legR"] = leg; L[sd < 0 ? "armL" : "armR"] = arm;
+      L[sd < 0 ? "handL" : "handR"] = hand;
+    }
+    return L;
+  }
+  function eyes(g, mm, x, y, z, s) {
+    for (const sd of [-1, 1]) {
+      detail(G.sphere, M.eyeWhite, s, s, s * 0.6, sd * x, y, z, g);
+      detail(G.sphere, M.pupil, s * 0.5, s * 0.55, s * 0.3, sd * x, y, z + s * 0.5, g);
+    }
+  }
+
+  const MONSTER_BUILDERS = {
+    // trasgo: cabezón, orejas largas, nariz ganchuda y un garrote o una lanza
+    trasgo(g, m, body, mm) {
+      const L = addLimbs(g, { hipX: 0.15, hipY: 0.45, legR: 0.07, legMat: mm.dark, footMat: mm.dark,
+        shX: 0.34, shY: 1.0, armR: 0.06, armLen: 0.42, armMat: body });
+      const torso = rot(part(G.sphere, body, 0.33, 0.38, 0.28, 0, 0.8, 0, g), 0.2, 0, 0);
+      detail(G.sphere, mm.light, 0.24, 0.26, 0.12, 0, 0.76, 0.17, g);                       // barriga
+      part(G.box, M.leather, 0.4, 0.22, 0.05, 0, 0.5, 0.22, g);                              // taparrabos
+      part(G.torus, M.leather, 0.3, 0.26, 0.2, 0, 0.6, 0, g).rotation.x = Math.PI / 2;
+      part(G.sphere, body, 0.32, 0.3, 0.3, 0, 1.28, 0.08, g);                                // cabeza
+      for (const sd of [-1, 1]) rot(part(G.cone, body, 0.09, 0.42, 0.05, sd * 0.38, 1.36, 0.04, g), 0, 0, -sd * 1.25);
+      rot(detail(G.cone, mm.dark, 0.06, 0.18, 0.06, 0, 1.25, 0.43, g), Math.PI / 2 + 0.4, 0, 0); // nariz
+      eyes(g, mm, 0.13, 1.36, 0.33, 0.085);
+      for (const sd of [-1, 1]) rot(detail(G.cone, M.eyeWhite, 0.025, 0.07, 0.025, sd * 0.08, 1.15, 0.33, g), 0, 0, Math.PI);
+      if (Math.random() < 0.35) part(G.sphere, M.metal, 0.34, 0.18, 0.33, 0, 1.45, 0.06, g);  // casco
+      const w = pivot(L.handR, 0, 0, 0);
+      if (Math.random() < 0.6) {                                                             // garrote
+        rot(part(G.cylT, M.wood, 0.05, 0.6, 0.05, 0, 0, 0.28, w), Math.PI / 2 + 0.3, 0, 0);
+        part(G.sphere, M.wood, 0.11, 0.11, 0.11, 0, 0.1, 0.58, w);
+      } else {                                                                               // lanza
+        rot(part(G.cyl, M.wood, 0.025, 1.1, 0.025, 0, 0.15, 0.25, w), Math.PI / 2 + 0.6, 0, 0);
+        rot(detail(G.cone, M.metal, 0.05, 0.16, 0.05, 0, 0.47, 0.72, w), Math.PI / 2 - 0.97, 0, 0);
+      }
+      return { ...L, torso };
+    },
+    // corredor: flaco, inclinado hacia delante, hocico largo, cola y cresta de púas
+    corredor(g, m, body, mm) {
+      const L = addLimbs(g, { hipX: 0.13, hipY: 0.55, legR: 0.06, legMat: body, footMat: mm.dark,
+        shX: 0.24, shY: 0.95, armR: 0.045, armLen: 0.32, armMat: body, handMat: mm.dark });
+      const torso = rot(part(G.sphere, body, 0.24, 0.36, 0.22, 0, 0.88, 0.08, g), 0.55, 0, 0);
+      for (let i = 0; i < 3; i++) detail(G.box, mm.dark, 0.4, 0.05, 0.3, 0, 0.75 + i * 0.13, 0.02 + i * 0.07, g).rotation.x = 0.55;
+      for (let i = 0; i < 4; i++) rot(detail(G.cone, mm.dark, 0.05, 0.16, 0.05, 0, 1.0 + i * 0.1 - 0.15, -0.14 + i * 0.07 - 0.05, g), -0.5, 0, 0);
+      // cola
+      for (let i = 0; i < 5; i++) part(G.sphere, i % 2 ? mm.dark : body, 0.07 - i * 0.01, 0.07 - i * 0.01, 0.1, 0, 0.62 - i * 0.04 + i * i * 0.012, -0.2 - i * 0.13, g);
+      // cabeza con hocico
+      part(G.sphere, body, 0.2, 0.19, 0.22, 0, 1.18, 0.28, g);
+      part(G.sphere, mm.light, 0.11, 0.09, 0.18, 0, 1.12, 0.48, g);
+      detail(G.sphere, M.pupil, 0.04, 0.03, 0.03, 0, 1.15, 0.64, g);
+      for (const sd of [-1, 1]) rot(part(G.cone, body, 0.06, 0.24, 0.04, sd * 0.11, 1.38, 0.22, g), -0.3, 0, -sd * 0.25);
+      eyes(g, mm, 0.1, 1.24, 0.42, 0.06);
+      if (Math.random() < 0.5) detail(G.torus, M.band, 0.2, 0.2, 0.2, 0, 1.25, 0.26, g).rotation.x = Math.PI / 2 + 0.2;   // cinta
+      return { ...L, torso };
+    },
+    // bruto: espalda ancha, barrigón, colmillos, hombreras con pinchos y puños enormes
+    bruto(g, m, body, mm) {
+      const L = addLimbs(g, { hipX: 0.24, hipY: 0.48, legR: 0.13, legMat: mm.dark, footMat: M.leather,
+        shX: 0.55, shY: 1.18, armR: 0.12, armLen: 0.62, armMat: body, handMat: mm.dark });
+      L.handL.scale.multiplyScalar(1.5); L.handR.scale.multiplyScalar(1.5);
+      const torso = part(G.sphere, body, 0.55, 0.45, 0.42, 0, 1.02, 0, g);
+      part(G.sphere, mm.light, 0.42, 0.35, 0.32, 0, 0.82, 0.14, g);                           // barriga
+      part(G.torus, M.leather, 0.46, 0.42, 0.3, 0, 0.66, 0.02, g).rotation.x = Math.PI / 2;
+      detail(G.box, M.gold, 0.14, 0.12, 0.05, 0, 0.66, 0.42, g);
+      part(G.box, M.leather, 0.5, 0.28, 0.06, 0, 0.5, 0.32, g);
+      for (const sd of [-1, 1]) {
+        part(G.sphere, M.metal, 0.24, 0.16, 0.24, sd * 0.5, 1.32, 0, g);                      // hombreras
+        for (const dz of [-0.08, 0.08]) rot(detail(G.cone, M.horn, 0.05, 0.16, 0.05, sd * 0.55, 1.48, dz, g), 0, 0, -sd * 0.4);
+      }
+      part(G.sphere, body, 0.24, 0.22, 0.24, 0, 1.42, 0.2, g);                                 // cabeza hundida
+      detail(G.box, mm.dark, 0.36, 0.07, 0.12, 0, 1.5, 0.36, g);                              // ceja
+      part(G.sphere, body, 0.2, 0.1, 0.14, 0, 1.3, 0.3, g);                                   // mandíbula
+      for (const sd of [-1, 1]) detail(G.cone, M.horn, 0.04, 0.14, 0.04, sd * 0.1, 1.4, 0.4, g);
+      for (const sd of [-1, 1]) detail(G.sphere, mm.eye, 0.045, 0.04, 0.03, sd * 0.09, 1.45, 0.42, g);
+      if (Math.random() < 0.5) for (const sd of [-1, 1]) detail(G.cone, M.horn, 0.04, 0.12, 0.04, sd * 0.12, 1.66, 0.18, g);
+      return { ...L, torso };
+    },
+    // jefe: armadura, corona, cuernos curvos, ojos que brillan, capa y un hacha
+    jefe(g, m, body, mm) {
+      const L = addLimbs(g, { hipX: 0.24, hipY: 0.55, legR: 0.12, legMat: M.armor, footMat: M.armor,
+        shX: 0.52, shY: 1.25, armR: 0.11, armLen: 0.6, armMat: body, handMat: M.armor });
+      const torso = part(G.sphere, body, 0.48, 0.5, 0.38, 0, 1.08, 0, g);
+      part(G.sphere, M.armor, 0.46, 0.38, 0.3, 0, 1.12, 0.12, g);                               // peto
+      detail(G.sphere, mm.eye, 0.08, 0.08, 0.04, 0, 1.18, 0.42, g);                            // gema del peto
+      part(G.torus, M.gold, 0.4, 0.32, 0.14, 0, 0.74, 0, g).rotation.x = Math.PI / 2;
+      for (const sd of [-1, 1]) {
+        part(G.sphere, M.gold, 0.26, 0.16, 0.26, sd * 0.5, 1.42, 0, g);                         // hombreras
+        rot(part(G.cone, M.armor, 0.06, 0.22, 0.06, sd * 0.6, 1.6, 0, g), 0, 0, -sd * 0.5);
+      }
+      const cape = part(G.box, M.bossCape, 0.9, 1.1, 0.05, 0, 0.9, -0.36, g); cape.rotation.x = -0.12;
+      part(G.sphere, body, 0.26, 0.26, 0.26, 0, 1.62, 0.08, g);                                // cabeza
+      part(G.sphere, body, 0.18, 0.12, 0.14, 0, 1.5, 0.22, g);                                 // mandíbula
+      for (const sd of [-1, 1]) {
+        detail(G.sphere, mm.eye, 0.06, 0.04, 0.03, sd * 0.1, 1.67, 0.31, g);
+        detail(G.cone, M.horn, 0.035, 0.12, 0.035, sd * 0.09, 1.52, 0.3, g);                   // colmillos
+        // cuernos curvos de tres piezas
+        let x = sd * 0.2, y = 1.78, ang = -sd * 0.7;
+        for (let i = 0; i < 3; i++) {
+          rot(part(G.cone, M.horn, 0.08 - i * 0.02, 0.24, 0.08 - i * 0.02, x, y, 0.02, g), 0, 0, ang);
+          x += sd * 0.14; y += 0.1 + i * 0.03; ang += sd * 0.6;
+        }
+      }
+      // corona
+      part(G.cylT, M.gold, 0.2, 0.08, 0.2, 0, 1.84, 0.06, g);
+      for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; detail(G.cone, M.gold, 0.035, 0.1, 0.035, Math.sin(a) * 0.17, 1.93, 0.06 + Math.cos(a) * 0.17, g); }
+      // hacha en la mano derecha
+      const w = pivot(L.handR, 0, 0, 0);
+      rot(part(G.cyl, M.wood, 0.03, 1.2, 0.03, 0, 0.3, 0.1, w), 0.3, 0, 0);
+      rot(part(G.box, M.metal, 0.05, 0.36, 0.32, 0, 0.82, 0.27, w), 0.3, 0, 0);
+      return { ...L, torso };
+    },
+  };
+
   function makeMonster(m) {
     const g = new THREE.Group();
-    const body = mat(new THREE.Color(`rgb(${m.color.join(",")})`));
-    const dark = mat(new THREE.Color(`rgb(${m.color.map(c => (c * 0.6) | 0).join(",")})`));
-    const eye = mat(new THREE.Color(m.eye));
-    const legL = part(G.box, dark, 0.22, 0.45, 0.22, -0.22, 0.22, 0, g);
-    const legR = part(G.box, dark, 0.22, 0.45, 0.22, 0.22, 0.22, 0, g);
-    const torso = part(G.sphere, body, 0.6, 0.55, 0.5, 0, 0.95, 0, g);
-    const armL = part(G.box, dark, 0.18, 0.45, 0.18, -0.62, 0.9, 0, g);
-    const armR = part(G.box, dark, 0.18, 0.45, 0.18, 0.62, 0.9, 0, g);
-    for (const sd of [-1, 1]) {
-      part(G.sphere, eye, 0.13, 0.13, 0.08, sd * 0.2, 1.05, 0.44, g);
-      part(G.sphere, M.pupil, 0.06, 0.06, 0.04, sd * 0.2, 1.03, 0.5, g);
-      const horn = part(G.cone, M.horn, 0.08, 0.35, 0.08, sd * 0.32, 1.5, 0, g);
-      horn.rotation.z = -sd * 0.5;
-    }
-    part(G.box, M.pupil, 0.3, 0.04, 0.04, 0, 0.82, 0.48, g);
-    g.scale.setScalar(m.r * 1.35);
-    g.userData = { legL, legR, armL, armR, torso, body };
+    const body = monsterBody(m), mm = monMats(m.type);
+    const parts = MONSTER_BUILDERS[m.type](g, m, body, mm);
+    g.scale.setScalar(m.r * 1.35 * rand(0.92, 1.08));
+    g.userData = { ...parts, body };
     return g;
   }
 
@@ -835,7 +1230,8 @@
     }
   }
   let frameId = 0;
-  const SHARED_MATS = new Set(Object.values(M)), SHARED_GEOS = new Set(Object.values(G));
+  // compartidos: no se liberan al quitar un objeto (incluye listas de materiales)
+  const SHARED_MATS = new Set(Object.values(M).flat()), SHARED_GEOS = new Set(Object.values(G));
   function disposeMesh(m) {
     scene.remove(m);
     m.traverse(n => {
@@ -876,11 +1272,14 @@
       }
     });
     sync(monsters, makeMonster, (mo, m) => {
-      const t = time * 10 + mo.phase, u = m.userData;
-      m.position.set(mo.x, Math.abs(Math.sin(t * 0.8)) * 0.15, -mo.z);
+      const t = (mo.frozen > 0 ? time * 3 : time * (mo.dash ? 22 : 10)) + mo.phase, u = m.userData;
+      m.position.set(mo.x + (mo.windup > 0 ? Math.sin(time * 60) * 0.05 : 0), Math.abs(Math.sin(t * 0.8)) * 0.15, -mo.z);
+      m.rotation.x = mo.dash ? 0.35 : mo.windup > 0 ? -0.15 : 0;
       u.legL.rotation.x = Math.sin(t) * 0.6; u.legR.rotation.x = -Math.sin(t) * 0.6;
       u.armL.rotation.x = -Math.sin(t) * 0.8; u.armR.rotation.x = Math.sin(t) * 0.8;
       if (mo.flash > 0) u.body.emissive.setHex(0xffffff);
+      else if (mo.frozen > 0) u.body.emissive.setHex(0x7fd4ff).multiplyScalar(0.85);
+      else if (mo.windup > 0 || mo.dash) u.body.emissive.setHex(0xff2010).multiplyScalar(0.35 + 0.3 * Math.sin(time * 30));
       else if (mo.charging > 0) u.body.emissive.setHex(CASTERS[mo.type].color).multiplyScalar(0.4 + 0.4 * Math.sin(time * 40));
       else u.body.emissive.setHex(0x000000);
     });
@@ -901,16 +1300,47 @@
       m.userData.glow.scale.setScalar((sh.big ? 0.4 : 0.3) * k);
       m.userData.shadow.position.y = 0.02;
     });
+    // carril rojo por donde va a embestir un bruto
+    sync(monsters.filter(mo => mo.windup > 0 || mo.dash).map(mo => (mo.lane.m = mo, mo.lane)), () => {
+      const lane = new THREE.Mesh(G.box, M.lobFill); lane.scale.y = 0.01; return lane;
+    }, (ln, m) => {
+      const mo = ln.m, len = Math.max(0.1, mo.z + 1.5);
+      m.scale.set((mo.r + DASH.hitW) * 2, 0.01, len); m.position.set(mo.x, 0.03, -(mo.z - len / 2));
+    });
+    sync(lobs, () => {
+      const g = new THREE.Group();
+      const rock = new THREE.Mesh(G.sphere, M.lobRock);
+      rock.scale.setScalar(0.32); rock.castShadow = true;
+      const ring = new THREE.Mesh(G.ring, M.lobRing);
+      ring.rotation.x = -Math.PI / 2;
+      const fill = new THREE.Mesh(G.disc, M.lobFill);
+      fill.rotation.x = -Math.PI / 2;
+      g.add(rock, ring, fill); g.userData = { rock, ring, fill };
+      return g;
+    }, (lb, m) => {
+      const u = m.userData, p = Math.min(1, lb.t);
+      m.position.set(0, 0, 0);
+      u.rock.position.set(lb.sx + (lb.tx - lb.sx) * p, 0.6 + LOB.height * 4 * p * (1 - p), -(lb.sz + (lb.tz - lb.sz) * p));
+      u.rock.rotation.set(p * 9, p * 6, 0);
+      // círculo rojo en el suelo: marca dónde caerá y se va llenando
+      u.ring.position.set(lb.tx, 0.03, -lb.tz);
+      u.ring.scale.setScalar(LOB.radius * (1 + 0.06 * Math.sin(time * 20)));
+      u.fill.position.set(lb.tx, 0.025, -lb.tz);
+      u.fill.scale.setScalar(LOB.radius * p);
+    });
     sync(bullets, () => {
-      const m = new THREE.Mesh(G.arrow, M.arrow); m.rotation.x = Math.PI / 2; return m;
+      const m = new THREE.Mesh(G.arrow, M.arrowTier[tierOf(level)]); m.rotation.x = Math.PI / 2; return m;
     }, (b, m) => { m.position.set(b.x, 1.0, -b.z); });
-    sync(particles, pt => new THREE.Mesh(G.particle, mat(new THREE.Color(`rgb(${pt.color.join(",")})`))),
+    sync(particles, pt => new THREE.Mesh(G.particle, pt.glow ? new THREE.MeshBasicMaterial({ color: new THREE.Color(`rgb(${pt.color.join(",")})`) }) : mat(new THREE.Color(`rgb(${pt.color.join(",")})`))),
       (pt, m) => { m.position.set(pt.x, pt.h, -pt.z); m.rotation.set(pt.life * 9, pt.life * 7, 0); m.scale.setScalar(Math.min(1, pt.life * 2)); });
     for (const [o, m] of meshes) if (m.userData.seen !== frameId) { disposeMesh(m); meshes.delete(o); }
 
     // heroína
     const u = heroMesh.userData, step = Math.sin(hero.walk);
     heroMesh.position.set(hero.x, 0, 0);
+    const bm = M.bowTier[tierOf(level)];
+    for (const bp of u.bowParts) bp.material = bm;
+    u.gem.material = bm; u.gem.visible = bow().mat >= 3 || (bow().plus && bow().mat >= 1);
     u.legL.rotation.x = step * 0.6; u.legR.rotation.x = -step * 0.6;
     u.cape.rotation.x = 0.15 + Math.abs(step) * 0.1;
     heroMesh.visible = !(hero.hurt > 0 && Math.floor(hero.hurt * 30) % 2 === 0);
@@ -948,7 +1378,7 @@
     ctx.textAlign = "center"; ctx.textBaseline = "bottom";
     ctx.font = "bold 15px Trebuchet MS, sans-serif";
     ctx.fillStyle = "#fff"; ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 3;
-    const label = `Nivel ${level} · ¡Derrota ${target} monstruos!`;
+    const label = `Nivel ${level}/${MAX_LEVEL} · ¡Derrota ${target} monstruos!`;
     ctx.strokeText(label, W / 2, by - 3); ctx.fillText(label, W / 2, by - 3);
     ctx.fillStyle = "rgba(20,10,10,0.75)"; ctx.fillRect(bx, by, bw, bh);
     ctx.fillStyle = "#d8402f"; ctx.fillRect(bx, by, bw * (kills / target), bh);
@@ -958,10 +1388,19 @@
 
     // estadísticas
     ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.font = "bold 14px Trebuchet MS, sans-serif";
-    const lines = [`Ballestas: ${hero.shooters}`, `Daño: ${hero.dmg}`, `Vida: ${Math.ceil(hero.hp)}`];
-    ctx.fillStyle = "rgba(10,15,25,0.55)"; ctx.fillRect(10, H - 73, 132, 63);
+    const lines = [`Arma: ${bow().name}`, `Ballestas: ${hero.shooters}`, `Daño: ${hero.dmg}`, `Vida: ${Math.ceil(hero.hp)}`];
+    const boxW = Math.max(150, ...lines.map(l => ctx.measureText(l).width + 16));
+    ctx.fillStyle = "rgba(10,15,25,0.55)"; ctx.fillRect(10, H - 92, boxW, 82);
     ctx.fillStyle = "#f1ead8";
-    lines.forEach((l, i) => ctx.fillText(l, 18, H - 67 + i * 19));
+    lines.forEach((l, i) => ctx.fillText(l, 18, H - 86 + i * 19));
+  }
+
+  // botón de pausa (también con P o Esc)
+  function drawPauseButton() {
+    const r = pauseButtonRect();
+    ctx.fillStyle = "rgba(10,15,25,0.55)"; ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.fillStyle = "#f1ead8";
+    ctx.fillRect(r.x + 14, r.y + 12, 6, 20); ctx.fillRect(r.x + 25, r.y + 12, 6, 20);
   }
 
   // botón de sonido (también con la tecla M)
@@ -1016,6 +1455,7 @@
     if (hero) {
       render3d();
       if (state !== "menu") { drawOverlayBars(); drawTexts(); drawHUD(); drawMuteButton(); }
+      if (state === "play") drawPauseButton();
       if (state === "play") drawFirePrompt();
     }
     drawConfetti();
@@ -1052,7 +1492,7 @@
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     if (state === "play") update(dt);
-    else if (hero) { time += dt; updateConfetti(dt); }
+    else if (hero && state !== "pause") { time += dt; updateConfetti(dt); }
     render();
     requestAnimationFrame(loop);
   }
@@ -1064,15 +1504,89 @@
     Sound.startMusic();
   });
   // El botón responde en cuanto se pulsa (sin esperar al "click"), y también con Enter.
+  // ---------- Reto de matemáticas al superar un nivel ----------
+  // Números de un dígito; la operación cambia en cada nivel: suma, resta, multiplicación, división.
+  // Si se equivoca, la respuesta se marca y puede volver a intentarlo tantas veces como quiera.
+  let mathPending = false;
+  const ri = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+  function makeProblem(lv) {
+    const kind = ["+", "−", "×", "÷"][(lv - 1) % 4];
+    let a, b, ans;
+    if (kind === "+") { a = ri(1, 9); b = ri(1, 9); ans = a + b; }
+    else if (kind === "−") { a = ri(2, 9); b = ri(1, a); ans = a - b; }
+    else if (kind === "×") { a = ri(2, 9); b = ri(2, 9); ans = a * b; }
+    else { b = ri(2, 9); ans = ri(1, 9); a = b * ans; }   // a ÷ b, con resultado exacto de un dígito
+    // respuestas incorrectas cercanas y creíbles, sin repetir y nunca negativas
+    const wrong = new Set();
+    const near = [ans + 1, ans - 1, ans + 2, ans - 2, ans + 10, ans - 10, a + b, a * b, Math.abs(a - b), ans + 3];
+    for (const w of near.sort(() => Math.random() - 0.5)) {
+      if (wrong.size >= 3) break;
+      if (w >= 0 && w !== ans && Number.isInteger(w)) wrong.add(w);
+    }
+    const opts = [ans, ...wrong].sort(() => Math.random() - 0.5);
+    return { text: `${a} ${kind} ${b} = ?`, ans, opts };
+  }
+  function showMath() {
+    const pr = makeProblem(level);
+    mathPending = true;
+    document.getElementById("mathTitle").textContent = level >= MAX_LEVEL
+      ? "Último reto: resuelve la operación para terminar la aventura"
+      : "Reto: resuelve la operación para pasar al siguiente nivel";
+    document.getElementById("mathBox").classList.remove("hidden");
+    document.getElementById("endBtn").classList.add("hidden");
+    document.getElementById("mathQ").textContent = pr.text;
+    const msg = document.getElementById("mathMsg");
+    msg.textContent = ""; msg.style.color = "";
+    const box = document.getElementById("mathOpts");
+    box.textContent = "";
+    for (const o of pr.opts) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = String(o);
+      b.addEventListener("click", () => {
+        if (!mathPending) return;
+        Sound.unlock();
+        if (o === pr.ans) {
+          mathPending = false;
+          b.classList.add("right");
+          document.getElementById("mathQ").textContent = pr.text.replace("?", String(pr.ans));
+          msg.style.color = "#7dff8a";
+          if (level < MAX_LEVEL) {
+            const t = TIERS[tierOf(level + 1)];
+            msg.textContent = `¡Correcto! En el nivel ${level + 1} usarás la ballesta de ${t.name.toLowerCase()} (${t.desc}) y empezarás con daño ${carry.dmg + tierOf(level + 1)}.`;
+            Sound.upgrade();
+          } else {
+            msg.textContent = "¡Correcto! ¡Eres la gran guardiana de la Senda!";
+            Sound.upgrade();
+          }
+          const next = document.getElementById("endBtn");
+          next.classList.remove("hidden"); next.focus();
+        } else {
+          b.classList.add("wrong"); b.disabled = true;
+          msg.textContent = "¡Casi! Inténtalo otra vez."; msg.style.color = "#ffb347";
+          Sound.gate(false);
+        }
+      });
+      box.appendChild(b);
+    }
+  }
+  function hideMath() {
+    mathPending = false;
+    document.getElementById("mathBox").classList.add("hidden");
+    document.getElementById("endBtn").classList.remove("hidden");
+  }
+
   function continueGame() {
-    if (state !== "end") return;
+    if (state !== "end" || mathPending) return;
     Sound.unlock();
-    if (advance) { level++; advance = false; }
+    if (advance) { level = level >= MAX_LEVEL ? 1 : level + 1; advance = false; }
     document.getElementById("endScreen").classList.add("hidden");
     confetti = [];
     newLevel(); state = "play";
     Sound.startMusic();
   }
+  const resumeBtn = document.getElementById("resumeBtn");
+  resumeBtn.addEventListener("pointerdown", e => { e.preventDefault(); setPause(false); });
+  resumeBtn.addEventListener("click", () => setPause(false));
   const endBtn = document.getElementById("endBtn");
   endBtn.addEventListener("pointerdown", e => { e.preventDefault(); continueGame(); });
   endBtn.addEventListener("click", continueGame);
@@ -1081,9 +1595,9 @@
   // conservar el nivel alcanzado si la página se recarga por una nueva versión
   const hot = window.claude && window.claude.hot;
   if (hot) hot.snapshot(() => ({ level, carry }));
-  const boot = d => { if (d && d.level > 1) { level = d.level | 0; if (d.carry) carry = d.carry; } newLevel(); requestAnimationFrame(loop); };
+  const boot = d => { if (d && d.level > 1) { level = Math.min(MAX_LEVEL, d.level | 0); } newLevel(); requestAnimationFrame(loop); };
   if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data || {});
-  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, get shots() { return shots; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, start() { newLevel(); state = "play"; }, hold(v) { spaceHeld = v; }, DIFF, update: dt => update(dt), render };
+  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, get shots() { return shots; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, get lobs() { return lobs; }, MAX_LEVEL, start() { newLevel(); state = "play"; }, hold(v) { spaceHeld = v; }, DIFF, update: dt => update(dt), render };
 })();
 </script>
 </body>

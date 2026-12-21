@@ -12,6 +12,17 @@ Abre `index.html` en cualquier navegador.
 - Arrastra con el ratón o el dedo, o usa ← → / A D, para moverte.
 - Pasa por la puerta que más te convenga.
 - Los brutos y el jefe brillan un momento y lanzan bolas de energía hacia la heroína: se esquivan moviéndose o se destruyen con flechas.
+- Los brutos (los enemigos medianos) a veces embisten: se paran, brillan en rojo con un «¡!», aparece un carril rojo en el suelo y corren en línea recta. Si la heroína se aparta, pasan de largo («¡Esquivado!»).
+- Cada tipo de enemigo tiene su propio cuerpo en 3D: el trasgo con orejas largas y garrote o lanza, el corredor flaco con hocico y cola, el bruto con hombreras de pinchos y puños enormes, y el jefe con armadura, corona, cuernos, capa y hacha. Cada uno sale con pequeñas diferencias de tamaño, tono y adornos. La heroína lleva coleta, carcaj con flechas, capa con broche y sujeta la ballesta con las dos manos.
+- El jefe alterna ese abanico con una roca que lanza en parábola hacia donde está la heroína. Un círculo rojo en el suelo marca dónde caerá; las flechas no la paran, así que solo se esquiva moviéndose.
+- Pausa con el botón de arriba a la izquierda, o con P o Esc. El juego también se pausa solo si cambias de pestaña o de ventana.
+- Hay 10 niveles. Al superar cada nivel hay un reto de matemáticas con números de un dígito (suma, resta, multiplicación y división, por turnos). Hay 4 respuestas; si se elige una incorrecta se marca y se puede volver a intentar. Al acertar se pasa al siguiente nivel. Al superar el nivel 10 se completa la aventura y se puede jugar de nuevo.
+- En cada nivel la heroína estrena ballesta y empieza con 1 más de daño (nivel 1 = daño 1, nivel 10 = daño 10). Hay 5 materiales y cada uno tiene un segundo rango más fuerte:
+  1. Madera · 2. Madera barnizada: sin efecto especial.
+  3. Hierro · 4. Hierro templado: las flechas explotan y dañan a los de al lado (el templado, con más alcance y más daño).
+  5. Plata · 6. Plata pulida: las flechas atraviesan a 1 enemigo (la pulida, a 2).
+  7. Oro · 8. Oro labrado: brillo y golpes críticos x2 (20 %, y 30 % el labrado).
+  9. Diamante · 10. Diamante tallado: congela y frena al enemigo; si muere congelado se rompe en hielo. El tallado congela más tiempo y su hielo daña a los de al lado.
 - Derrota todos los monstruos del nivel para pasar al siguiente. Al final de cada nivel aparece un jefe.
 - Cada puerta tiene dos lados que cambian la misma estadística (Ballestas o Daño) con operaciones distintas: +1, +2, +3, ×2, -1, -2 o ÷2. Un pilar en el centro obliga a elegir uno, y el lado que te deja menos se ve en rojo suave. Las puertas de Ballestas y de Daño se van alternando. Al pasar, el juego muestra la cuenta y si había una opción mejor.
-- Cada nivel empieza con la ballesta básica. La vida de los monstruos crece según el poder que tendría quien eligiera siempre la mejor puerta, así que para ganar hay que elegir bien casi siempre.
+- Cada nivel empieza con 1 ballesta y el daño de su arma. La vida de los monstruos crece según el poder que tendría quien eligiera siempre la mejor puerta, así que para ganar hay que elegir bien casi siempre.
