@@ -46,6 +46,7 @@
     <ul>
       <li>Arrastra (ratón o dedo) o usa ← → / A D para moverte.</li>
       <li>En cada <b>puerta</b> elige el lado que más te conviene: compara las dos operaciones (por ejemplo ×2 o +3) antes de pasar.</li>
+      <li>Los brutos y el jefe brillan y lanzan bolas de energía: esquívalas o destrúyelas con tus flechas.</li>
       <li>Derrota a todos los monstruos del nivel para avanzar. La tecla <b>M</b> (o el altavoz) quita o pone el sonido.</li>
       <li>Mantén pulsada la <b>barra espaciadora</b> (o el botón «Disparar») para disparar. Las flechas van siempre de frente: colócate delante de los monstruos.</li>
     </ul>
@@ -96,6 +97,12 @@
     bruto:    { hp: 14, speed: 0.75, r: 0.8, dmg: 22, color: [128, 84, 168], eye: "#ff8a8a" },
     jefe:     { hp: 90, speed: 0.55, r: 1.2, dmg: 60, color: [170, 40, 52],  eye: "#ffd400" },
   };
+  // Los enemigos de más rango lanzan bolas de energía: se cargan (brillan) y salen
+  // hacia donde está la heroína. Se esquivan moviéndose y se destruyen con flechas.
+  const CASTERS = {
+    bruto: { every: [4.5, 7], charge: 0.7, speed: 7.5, dmg: 7, spread: 0,   color: 0xb46bff },
+    jefe:  { every: [2.5, 3.5], charge: 0.8, speed: 8.5, dmg: 12, spread: 0.9, color: 0xffa020 },
+  };
 
   // Puertas didácticas: las dos opciones cambian la misma estadística con
   // operaciones distintas (+2, x2, -1, ÷2...), para comparar cuál conviene más.
@@ -127,13 +134,13 @@
   let hero, monsters, bullets, decor, gates, particles, texts;
   let kills, target, spawned, spawnTimer, gateTimer, decorTimer, time, shake, travel;
 
-  let nextGateStat = "shooters";
+  let nextGateStat = "shooters", shots = [];
   function newLevel() {
     nextGateStat = Math.random() < 0.5 ? "shooters" : "dmg";
     // cada nivel empieza con la ballesta básica: hay que mejorarla eligiendo bien las puertas
     spaceHeld = false; touchFire = null; queuedShot = false;
     hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: carry.shooters, rate: carry.rate, dmg: carry.dmg, ideal: { shooters: carry.shooters, dmg: carry.dmg }, cd: 0, hurt: 0, walk: 0 };
-    monsters = []; bullets = []; gates = []; particles = []; texts = [];
+    monsters = []; bullets = []; gates = []; particles = []; texts = []; shots = [];
     kills = 0; spawned = 0; spawnTimer = 0.5; gateTimer = 2; decorTimer = 0; time = 0; shake = 0; travel = 0;
     target = 40 + level * 15;
     decor = [];
@@ -172,6 +179,7 @@
       type, x: rand(-ROAD_W + 0.6, ROAD_W - 0.6), z: FAR_Z - rand(0, 6),
       hp, maxHp: hp, speed: base.speed * rand(0.9, 1.15), r: base.r, dmg: base.dmg,
       color: base.color, eye: base.eye, phase: Math.random() * 6, flash: 0,
+      castIn: CASTERS[type] ? rand(1.5, CASTERS[type].every[1]) : 0, charging: 0,
     });
     spawned++;
   }
@@ -317,6 +325,13 @@
           noise({ dur: 0.4, vol: 0.12, freq: 3000, freqEnd: 600, delay: 0.05 });
         }
       },
+      // carga y lanzamiento de una bola de energía
+      cast(type) {
+        const low = type === "jefe";
+        tone({ type: "sine", freq: low ? 180 : 300, freqEnd: low ? 520 : 800, dur: 0.25, vol: 0.05 });
+        noise({ dur: 0.2, vol: 0.03, freq: low ? 600 : 1200, freqEnd: 3000 });
+      },
+      pop() { tone({ type: "triangle", freq: 1200, freqEnd: 600, dur: 0.06, vol: 0.035 }); },
       hurt() { tone({ type: "sawtooth", freq: 220, freqEnd: 110, dur: 0.2, vol: 0.06, filter: 900 }); },
       gate(good) {
         if (good) [660, 880, 1320].forEach((f, i) => tone({ type: "triangle", freq: f, dur: 0.18, vol: 0.06, delay: i * 0.07 }));
@@ -476,6 +491,28 @@
     }
     bullets = bullets.filter(b => b.life > 0 && b.z < FAR_Z && Math.abs(b.x) < ROAD_W + 3);
 
+    // Bolas de energía enemigas: las flechas las destruyen y, si llegan, hieren a la heroína
+    for (const sh of shots) {
+      sh.x += sh.vx * dt; sh.z += sh.vz * dt;
+      const rad = sh.big ? 0.4 : 0.3;
+      for (const b of bullets) {
+        if (b.life > 0 && Math.abs(b.z - sh.z) < 0.6 && Math.abs(b.x - sh.x) < rad + 0.1) {
+          b.life = 0; sh.dead = true;
+          burst(sh.x, sh.z, [255, 230, 160], 8);
+          Sound.pop();
+          break;
+        }
+      }
+      if (!sh.dead && sh.z < 0.4 && sh.z > -0.6 && Math.abs(sh.x - hero.x) < rad + 0.3) {
+        sh.dead = true;
+        hero.hp -= sh.dmg; hero.hurt = 0.3; shake = 0.7;
+        Sound.hurt();
+        addText("-" + sh.dmg, hero.x, 0.4, "#ff6b6b", 1, 22);
+        burst(hero.x, 0.2, [200, 120, 255], 10);
+      }
+    }
+    shots = shots.filter(sh => !sh.dead && sh.z > -2);
+
     // Monstruos
     for (const m of monsters) {
       if (m.hp <= 0) continue;
@@ -490,6 +527,23 @@
         if (d > 0 && d < min) { m.x += dx / d * (min - d) * 0.3; m.z += dz / d * (min - d) * 0.15; }
       }
       m.x = Math.max(-ROAD_W + 0.3, Math.min(ROAD_W - 0.3, m.x));
+      const cast = CASTERS[m.type];
+      if (cast && m.z > 6 && m.z < 30) {
+        if (m.charging > 0) {
+          m.charging -= dt;
+          if (m.charging <= 0) {
+            // sale hacia donde está la heroína ahora; el jefe lanza tres en abanico
+            const angles = cast.spread ? [-cast.spread, 0, cast.spread] : [0];
+            for (const a of angles) {
+              const tx = hero.x + a * 1.6, dx = tx - m.x, dz = -m.z, len = Math.hypot(dx, dz);
+              shots.push({ x: m.x, z: m.z - m.r, vx: dx / len * cast.speed, vz: dz / len * cast.speed,
+                dmg: cast.dmg, color: cast.color, big: m.type === "jefe" });
+            }
+            Sound.cast(m.type);
+            m.castIn = rand(cast.every[0], cast.every[1]);
+          }
+        } else if ((m.castIn -= dt) <= 0) m.charging = cast.charge;
+      }
       if (m.z < 0.6) {
         if (Math.abs(m.x - hero.x) < m.r + 0.4 || m.z < -0.8) {
           hero.hp -= m.dmg; hero.hurt = 0.3; shake = 1;
@@ -826,7 +880,26 @@
       m.position.set(mo.x, Math.abs(Math.sin(t * 0.8)) * 0.15, -mo.z);
       u.legL.rotation.x = Math.sin(t) * 0.6; u.legR.rotation.x = -Math.sin(t) * 0.6;
       u.armL.rotation.x = -Math.sin(t) * 0.8; u.armR.rotation.x = Math.sin(t) * 0.8;
-      u.body.emissive.setHex(mo.flash > 0 ? 0xffffff : 0x000000);
+      if (mo.flash > 0) u.body.emissive.setHex(0xffffff);
+      else if (mo.charging > 0) u.body.emissive.setHex(CASTERS[mo.type].color).multiplyScalar(0.4 + 0.4 * Math.sin(time * 40));
+      else u.body.emissive.setHex(0x000000);
+    });
+    sync(shots, sh => {
+      const g = new THREE.Group();
+      const core = new THREE.Mesh(G.sphere, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      core.scale.setScalar(sh.big ? 0.2 : 0.14);
+      const glow = new THREE.Mesh(G.sphere, new THREE.MeshBasicMaterial({ color: sh.color, transparent: true, opacity: 0.55, depthWrite: false }));
+      glow.scale.setScalar(sh.big ? 0.4 : 0.3);
+      const shadow = new THREE.Mesh(new THREE.CircleGeometry(1, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
+      shadow.rotation.x = -Math.PI / 2; shadow.scale.setScalar(sh.big ? 0.35 : 0.25);
+      g.add(core, glow, shadow); g.userData = { glow, shadow };
+      return g;
+    }, (sh, m) => {
+      m.position.set(sh.x, 0, -sh.z);
+      const k = 1 + 0.15 * Math.sin(time * 30);
+      m.userData.glow.position.y = m.children[0].position.y = 0.9;
+      m.userData.glow.scale.setScalar((sh.big ? 0.4 : 0.3) * k);
+      m.userData.shadow.position.y = 0.02;
     });
     sync(bullets, () => {
       const m = new THREE.Mesh(G.arrow, M.arrow); m.rotation.x = Math.PI / 2; return m;
@@ -1010,7 +1083,7 @@
   if (hot) hot.snapshot(() => ({ level, carry }));
   const boot = d => { if (d && d.level > 1) { level = d.level | 0; if (d.carry) carry = d.carry; } newLevel(); requestAnimationFrame(loop); };
   if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data || {});
-  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, start() { newLevel(); state = "play"; }, hold(v) { spaceHeld = v; }, DIFF, update: dt => update(dt), render };
+  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, get shots() { return shots; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, start() { newLevel(); state = "play"; }, hold(v) { spaceHeld = v; }, DIFF, update: dt => update(dt), render };
 })();
 </script>
 </body>
