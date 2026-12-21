@@ -59,11 +59,20 @@
       <li>Arrastra (ratón o dedo) o usa ← → / A D para moverte.</li>
       <li>En cada <b>puerta</b> elige el lado que más te conviene: compara las dos operaciones (por ejemplo ×2 o +3) antes de pasar.</li>
       <li>Los brutos y el jefe brillan y lanzan bolas de energía: esquívalas o destrúyelas con tus flechas.</li>
+      <li>Pausa con el botón de arriba a la izquierda, o con P o Esc.</li>
       <li>Al superar cada nivel, resuelve una operación (suma, resta, multiplicación o división) para pasar al siguiente.</li>
       <li>Derrota a todos los monstruos del nivel para avanzar. La tecla <b>M</b> (o el altavoz) quita o pone el sonido.</li>
       <li>Mantén pulsada la <b>barra espaciadora</b> (o el botón «Disparar») para disparar. Las flechas van siempre de frente: colócate delante de los monstruos.</li>
     </ul>
     <button id="startBtn">Jugar</button>
+  </div>
+</div>
+
+<div class="overlay hidden" id="pauseScreen">
+  <div class="panel">
+    <h2>Pausa</h2>
+    <p>El juego está detenido. Pulsa P, Esc o el botón para seguir.</p>
+    <button id="resumeBtn">Continuar</button>
   </div>
 </div>
 
@@ -313,6 +322,8 @@
       },
       unlock: ensure,
       get muted() { return muted; },
+      // detiene todo el audio (música incluida) mientras el juego está en pausa
+      pause(on) { if (ac) { if (on) ac.suspend(); else ac.resume(); } },
       toggleMute() {
         muted = !muted;
         try { localStorage.setItem("horda-mute", muted ? "1" : "0"); } catch (e) {}
@@ -384,6 +395,7 @@
     keys[e.key.toLowerCase()] = true;
     Sound.unlock();
     if (e.key.toLowerCase() === "m" && !e.repeat) Sound.toggleMute();
+    if ((e.key.toLowerCase() === "p" || e.key === "Escape") && !e.repeat) togglePause();
     if (e.code === "Space") {
       e.preventDefault();
       if (state === "play" && !e.repeat) { spaceHeld = true; queuedShot = true; }
@@ -398,6 +410,7 @@
   canvas.addEventListener("pointerdown", e => {
     Sound.unlock();
     if (inMuteButton(e.clientX, e.clientY)) { Sound.toggleMute(); return; }
+    if (inPauseButton(e.clientX, e.clientY)) { togglePause(); return; }
     if (state === "play" && inFireButton(e.clientX, e.clientY)) {
       touchFire = e.pointerId; queuedShot = true; canvas.setPointerCapture(e.pointerId); return;
     }
@@ -415,6 +428,24 @@
   // botón táctil para disparar (para quien no tiene teclado): se mantiene pulsado
   function fireButtonRect() { const w = 120, h = 64; return { x: W - w - 14, y: H - h - 14, w, h }; }
   function muteButtonRect() { return { x: W - 52, y: 8, w: 44, h: 44 }; }
+  function pauseButtonRect() { return { x: 8, y: 8, w: 44, h: 44 }; }
+  function inPauseButton(x, y) { const r = pauseButtonRect(); return state === "play" && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
+
+  // ---------- Pausa ----------
+  function setPause(on) {
+    if (on && state !== "play") return;
+    if (!on && state !== "pause") return;
+    state = on ? "pause" : "play";
+    spaceHeld = false; touchFire = null; queuedShot = false; dragging = false;
+    for (const k in keys) keys[k] = false;
+    document.getElementById("pauseScreen").classList.toggle("hidden", !on);
+    Sound.pause(on);
+    if (!on) last = performance.now();
+  }
+  function togglePause() { setPause(state === "play"); }
+  // si se cambia de pestaña o de ventana a mitad de partida, se pausa solo
+  document.addEventListener("visibilitychange", () => { if (document.hidden) setPause(true); });
+  window.addEventListener("blur", () => setPause(true));
   function inMuteButton(x, y) { const r = muteButtonRect(); return state !== "menu" && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
   function inFireButton(x, y) { const r = fireButtonRect(); return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 
@@ -985,6 +1016,14 @@
     lines.forEach((l, i) => ctx.fillText(l, 18, H - 67 + i * 19));
   }
 
+  // botón de pausa (también con P o Esc)
+  function drawPauseButton() {
+    const r = pauseButtonRect();
+    ctx.fillStyle = "rgba(10,15,25,0.55)"; ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.fillStyle = "#f1ead8";
+    ctx.fillRect(r.x + 14, r.y + 12, 6, 20); ctx.fillRect(r.x + 25, r.y + 12, 6, 20);
+  }
+
   // botón de sonido (también con la tecla M)
   function drawMuteButton() {
     const r = muteButtonRect(), cx = r.x + 14, cy = r.y + r.h / 2;
@@ -1037,6 +1076,7 @@
     if (hero) {
       render3d();
       if (state !== "menu") { drawOverlayBars(); drawTexts(); drawHUD(); drawMuteButton(); }
+      if (state === "play") drawPauseButton();
       if (state === "play") drawFirePrompt();
     }
     drawConfetti();
@@ -1073,7 +1113,7 @@
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     if (state === "play") update(dt);
-    else if (hero) { time += dt; updateConfetti(dt); }
+    else if (hero && state !== "pause") { time += dt; updateConfetti(dt); }
     render();
     requestAnimationFrame(loop);
   }
@@ -1155,6 +1195,9 @@
     newLevel(); state = "play";
     Sound.startMusic();
   }
+  const resumeBtn = document.getElementById("resumeBtn");
+  resumeBtn.addEventListener("pointerdown", e => { e.preventDefault(); setPause(false); });
+  resumeBtn.addEventListener("click", () => setPause(false));
   const endBtn = document.getElementById("endBtn");
   endBtn.addEventListener("pointerdown", e => { e.preventDefault(); continueGame(); });
   endBtn.addEventListener("click", continueGame);

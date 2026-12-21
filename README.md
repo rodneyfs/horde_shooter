@@ -12,6 +12,7 @@ Abre `index.html` en cualquier navegador.
 - Arrastra con el ratón o el dedo, o usa ← → / A D, para moverte.
 - Pasa por la puerta que más te convenga.
 - Los brutos y el jefe brillan un momento y lanzan bolas de energía hacia la heroína: se esquivan moviéndose o se destruyen con flechas.
+- Pausa con el botón de arriba a la izquierda, o con P o Esc. El juego también se pausa solo si cambias de pestaña o de ventana.
 - Al superar cada nivel hay un reto de matemáticas con números de un dígito (suma, resta, multiplicación y división, por turnos). Hay 4 respuestas; si se elige una incorrecta se marca y se puede volver a intentar.
 - Derrota todos los monstruos del nivel para pasar al siguiente. Al final de cada nivel aparece un jefe.
 - Cada puerta tiene dos lados que cambian la misma estadística (Ballestas o Daño) con operaciones distintas: +1, +2, +3, ×2, -1, -2 o ÷2. Un pilar en el centro obliga a elegir uno, y el lado que te deja menos se ve en rojo suave. Las puertas de Ballestas y de Daño se van alternando. Al pasar, el juego muestra la cuenta y si había una opción mejor.
