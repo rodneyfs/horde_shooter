@@ -13,7 +13,7 @@ Abre `index.html` en cualquier navegador.
 - Pasa por la puerta que más te convenga.
 - Los brutos y el jefe brillan un momento y lanzan bolas de energía hacia la heroína: se esquivan moviéndose o se destruyen con flechas.
 - Pausa con el botón de arriba a la izquierda, o con P o Esc. El juego también se pausa solo si cambias de pestaña o de ventana.
-- Al superar cada nivel hay un reto de matemáticas con números de un dígito (suma, resta, multiplicación y división, por turnos). Hay 4 respuestas; si se elige una incorrecta se marca y se puede volver a intentar.
+- Al superar cada nivel hay un reto de matemáticas con números de un dígito (suma, resta, multiplicación y división, por turnos). Hay 4 respuestas; si se elige una incorrecta se marca y se puede volver a intentar. Al acertar, la ballesta sube de rango: madera → hierro (las flechas explotan y dañan a los de al lado) → oro (brillo y 20% de golpes críticos x2) → cristal (congela y frena al enemigo; si muere congelado, se rompe en hielo).
 - Derrota todos los monstruos del nivel para pasar al siguiente. Al final de cada nivel aparece un jefe.
 - Cada puerta tiene dos lados que cambian la misma estadística (Ballestas o Daño) con operaciones distintas: +1, +2, +3, ×2, -1, -2 o ÷2. Un pilar en el centro obliga a elegir uno, y el lado que te deja menos se ve en rojo suave. Las puertas de Ballestas y de Daño se van alternando. Al pasar, el juego muestra la cuenta y si había una opción mejor.
 - Cada nivel empieza con la ballesta básica. La vida de los monstruos crece según el poder que tendría quien eligiera siempre la mejor puerta, así que para ganar hay que elegir bien casi siempre.

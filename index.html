@@ -60,7 +60,7 @@
       <li>En cada <b>puerta</b> elige el lado que más te conviene: compara las dos operaciones (por ejemplo ×2 o +3) antes de pasar.</li>
       <li>Los brutos y el jefe brillan y lanzan bolas de energía: esquívalas o destrúyelas con tus flechas.</li>
       <li>Pausa con el botón de arriba a la izquierda, o con P o Esc.</li>
-      <li>Al superar cada nivel, resuelve una operación (suma, resta, multiplicación o división) para pasar al siguiente.</li>
+      <li>Al superar cada nivel, resuelve una operación (suma, resta, multiplicación o división) para pasar al siguiente. Si aciertas, tu ballesta mejora: madera, hierro (flechas que explotan), oro (brillo y críticos) y cristal (congela y rompe).</li>
       <li>Derrota a todos los monstruos del nivel para avanzar. La tecla <b>M</b> (o el altavoz) quita o pone el sonido.</li>
       <li>Mantén pulsada la <b>barra espaciadora</b> (o el botón «Disparar») para disparar. Las flechas van siempre de frente: colócate delante de los monstruos.</li>
     </ul>
@@ -153,7 +153,15 @@
 
   let state = "menu";   // menu | play | end
   let level = 1;
-  const BASE = { shooters: 1, rate: 4, dmg: 1 };
+  const BASE = { shooters: 1, rate: 4, dmg: 1, tier: 0 };
+  // Rangos de la ballesta: sube uno cada vez que se acierta el reto de matemáticas.
+  // Cada rango cambia el aspecto, el color de las flechas y el efecto al impactar.
+  const TIERS = [
+    { name: "Madera",  bow: 0x6b4a2a, arrow: 0xffd25a, text: "#ffffff" },
+    { name: "Hierro",  bow: 0x8a9099, arrow: 0xff7a2a, text: "#ffb070" },   // las flechas explotan
+    { name: "Oro",     bow: 0xf2c230, arrow: 0xfff07a, text: "#ffe680" },   // brillo y golpes críticos
+    { name: "Cristal", bow: 0x9fe8ff, arrow: 0xbff4ff, text: "#bff4ff" },   // congela y rompe en hielo
+  ];
   let carry = { ...BASE };
   // Solo se dispara mientras se mantiene ESPACIO (o el botón táctil).
   let spaceHeld = false, touchFire = null, queuedShot = false, everFired = false;
@@ -206,7 +214,7 @@
     monsters.push({
       type, x: rand(-ROAD_W + 0.6, ROAD_W - 0.6), z: FAR_Z - rand(0, 6),
       hp, maxHp: hp, speed: base.speed * rand(0.9, 1.15), r: base.r, dmg: base.dmg,
-      color: base.color, eye: base.eye, phase: Math.random() * 6, flash: 0,
+      color: base.color, eye: base.eye, phase: Math.random() * 6, flash: 0, frozen: 0,
       castIn: CASTERS[type] ? rand(1.5, CASTERS[type].every[1]) : 0, charging: 0,
     });
     spawned++;
@@ -303,6 +311,12 @@
       }
     }
     let lastShot = 0;
+    const lastFx = {};
+    function throttle(key, gap) {
+      if (!ac) return false;
+      if (ac.currentTime - (lastFx[key] || 0) < gap) return false;
+      lastFx[key] = ac.currentTime; return true;
+    }
     return {
       startMusic() {
         if (!ensure()) return;
@@ -361,6 +375,12 @@
         tone({ type: "sine", freq: low ? 180 : 300, freqEnd: low ? 520 : 800, dur: 0.25, vol: 0.05 });
         noise({ dur: 0.2, vol: 0.03, freq: low ? 600 : 1200, freqEnd: 3000 });
       },
+      // efectos de impacto de cada rango de ballesta (suaves y limitados para no saturar)
+      boom() { if (throttle("boom", 0.08)) { noise({ dur: 0.18, vol: 0.07, freq: 260, type: "lowpass" }); tone({ freq: 120, freqEnd: 50, dur: 0.15, vol: 0.06 }); } },
+      shine() { if (throttle("shine", 0.1)) [1568, 2093, 2637].forEach((f, i) => tone({ type: "triangle", freq: f, dur: 0.12, vol: 0.025, delay: i * 0.04 })); },
+      freeze() { if (throttle("freeze", 0.09)) { tone({ type: "sine", freq: 2400, freqEnd: 1600, dur: 0.08, vol: 0.025 }); noise({ dur: 0.08, vol: 0.02, freq: 6000, type: "highpass" }); } },
+      shatter() { if (throttle("shatter", 0.06)) { noise({ dur: 0.25, vol: 0.06, freq: 4500, q: 2 }); [2793, 3520, 2349].forEach((f, i) => tone({ type: "triangle", freq: f, dur: 0.1, vol: 0.025, delay: i * 0.05 })); } },
+      upgrade() { [523, 659, 784, 1047, 1319].forEach((f, i) => tone({ type: "triangle", freq: f, dur: 0.25, vol: 0.06, delay: i * 0.08 })); },
       pop() { tone({ type: "triangle", freq: 1200, freqEnd: 600, dur: 0.06, vol: 0.035 }); },
       hurt() { tone({ type: "sawtooth", freq: 220, freqEnd: 110, dur: 0.2, vol: 0.06, filter: 900 }); },
       gate(good) {
@@ -532,9 +552,8 @@
       for (const m of monsters) {
         if (m.hp <= 0) continue;
         if (Math.abs(m.z - b.z) < 0.5 + m.r * 0.4 && Math.abs(m.x - b.x) < m.r + 0.1) {
-          m.hp -= hero.dmg; m.flash = 0.08; b.life = 0;
-          addText(String(hero.dmg), m.x, m.z, "#fff", 0.6, 16);
-          if (m.hp <= 0) killMonster(m);
+          b.life = 0;
+          arrowHit(m);
           break;
         }
       }
@@ -567,9 +586,11 @@
     for (const m of monsters) {
       if (m.hp <= 0) continue;
       m.flash = Math.max(0, m.flash - dt);
-      m.z -= (m.speed + SCROLL * 0.35) * dt;
+      m.frozen = Math.max(0, m.frozen - dt);
+      const slow = m.frozen > 0 ? 0.35 : 1;   // congelado por la ballesta de cristal
+      m.z -= (m.speed * slow + SCROLL * 0.35) * dt;
       // se acercan a la heroína cuando están cerca
-      if (m.z < 14) m.x += Math.sign(hero.x - m.x) * Math.min(Math.abs(hero.x - m.x), dt * m.speed * 0.9);
+      if (m.z < 14) m.x += Math.sign(hero.x - m.x) * Math.min(Math.abs(hero.x - m.x), dt * m.speed * slow * 0.9);
       // pequeña repulsión entre monstruos
       for (const o of monsters) {
         if (o === m || o.hp <= 0) continue;
@@ -617,15 +638,49 @@
     else if (kills >= target) finish(true);
   }
 
+  // Impacto de una flecha según el rango de la ballesta
+  function arrowHit(m) {
+    const tier = carry.tier;
+    let dmg = hero.dmg;
+    if (tier === 2 && Math.random() < 0.2) {              // oro: brillo y crítico x2
+      dmg *= 2;
+      addText("¡x2!", m.x, m.z + 0.3, "#ffe680", 0.8, 20);
+      sparkle(m.x, m.z, 10);
+      Sound.shine();
+    } else if (tier === 2) sparkle(m.x, m.z, 3);
+    m.hp -= dmg; m.flash = 0.08;
+    addText(String(dmg), m.x, m.z, TIERS[tier].text, 0.6, 16);
+    if (tier === 1) {                                     // hierro: la flecha explota
+      burst(m.x, m.z, [255, 140, 40], 8, 1.2);
+      Sound.boom();
+      const splash = Math.max(1, Math.round(hero.dmg * 0.3));
+      for (const o of monsters) {
+        if (o === m || o.hp <= 0) continue;
+        if (Math.hypot(o.x - m.x, o.z - m.z) < 1.1) { o.hp -= splash; o.flash = 0.08; if (o.hp <= 0) killMonster(o); }
+      }
+    }
+    if (tier === 3) {                                     // cristal: congela; si muere congelado, se rompe
+      m.frozen = 1.2;
+      Sound.freeze();
+    }
+    if (m.hp <= 0) killMonster(m);
+  }
+  function sparkle(x, z, n) {
+    for (let i = 0; i < n; i++) particles.push({ x: x + rand(-0.4, 0.4), z, h: rand(0.6, 1.8), vx: rand(-1, 1), vz: rand(-1, 1), vh: rand(1, 3), life: rand(0.4, 0.8), color: [255, 236, 140], glow: true });
+  }
+
   function killMonster(m) {
     kills++;
     Sound.death(m.type);
-    burst(m.x, m.z, m.color, m.type === "jefe" ? 50 : 12);
+    if (m.frozen > 0) {                                   // se rompe en trozos de hielo
+      burst(m.x, m.z, [190, 240, 255], m.type === "jefe" ? 50 : 18);
+      Sound.shatter();
+    } else burst(m.x, m.z, m.color, m.type === "jefe" ? 50 : 12);
     if (m.type === "jefe") { shake = 1.2; addText("¡JEFE DERROTADO!", m.x, m.z, "#ffd77a", 1.8, 30); }
   }
-  function burst(x, z, color, n) {
+  function burst(x, z, color, n, k = 1) {
     for (let i = 0; i < n; i++) {
-      particles.push({ x, z, h: rand(0.2, 0.8), vx: rand(-3, 3), vz: rand(-3, 3), vh: rand(2, 7), life: rand(0.4, 0.9), color });
+      particles.push({ x, z, h: rand(0.2, 0.8), vx: rand(-3, 3) * k, vz: rand(-3, 3) * k, vh: rand(2, 7) * k, life: rand(0.4, 0.9), color, glow: k > 1 });
     }
   }
   function addText(str, x, z, color, life, size) { texts.push({ str, x, z, color, life, max: life, size, rise: 0 }); }
@@ -735,6 +790,9 @@
     boots: mat(0x3b2c22), belt: mat(0xc9a45c), wood: mat(0x6b4a2a), string: mat(0xdddddd),
     eyeWhite: mat(0xffffff), pupil: mat(0x1a1010), horn: mat(0xebe1c8),
     arrow: new THREE.MeshBasicMaterial({ color: 0xffd25a }),
+    bowTier: TIERS.map((t, i) => new THREE.MeshLambertMaterial({ color: t.bow, emissive: i >= 2 ? t.bow : 0x000000, emissiveIntensity: i === 3 ? 0.5 : 0.25, transparent: i === 3, opacity: i === 3 ? 0.85 : 1 })),
+    arrowTier: TIERS.map(t => new THREE.MeshBasicMaterial({ color: t.arrow })),
+    glowParticle: new THREE.MeshBasicMaterial({ color: 0xffffff }),
     gatePanel: new THREE.MeshLambertMaterial({ color: 0x4a96eb, transparent: true, opacity: 0.38, depthWrite: false }),
     gateWorse: new THREE.MeshLambertMaterial({ color: 0xeb5a5a, transparent: true, opacity: 0.38, depthWrite: false }),
     gatePicked: new THREE.MeshLambertMaterial({ color: 0x78e68c, transparent: true, opacity: 0.45, depthWrite: false }),
@@ -807,10 +865,11 @@
     part(G.box, M.hair, 0.12, 0.35, 0.08, 0, 1.1, 0.19, g);
     // ballesta apuntando al frente
     const bow = new THREE.Group(); bow.position.set(0.28, 0.95, -0.2); g.add(bow);
-    part(G.box, M.wood, 0.08, 0.08, 0.6, 0, 0, -0.1, bow);
-    part(G.box, M.wood, 0.6, 0.06, 0.06, 0, 0.02, -0.35, bow);
+    const stock = part(G.box, M.wood, 0.08, 0.08, 0.6, 0, 0, -0.1, bow);
+    const limbs = part(G.box, M.wood, 0.6, 0.06, 0.06, 0, 0.02, -0.35, bow);
+    const gem = part(G.sphere, M.wood, 0.06, 0.06, 0.06, 0, 0.08, -0.35, bow);
     part(G.box, M.string, 0.56, 0.02, 0.02, 0, 0.02, -0.25, bow);
-    g.userData = { legL, legR, cape };
+    g.userData = { legL, legR, cape, stock, limbs, gem };
     return g;
   }
   const heroMesh = makeHero();
@@ -928,11 +987,12 @@
       }
     });
     sync(monsters, makeMonster, (mo, m) => {
-      const t = time * 10 + mo.phase, u = m.userData;
+      const t = (mo.frozen > 0 ? time * 3 : time * 10) + mo.phase, u = m.userData;
       m.position.set(mo.x, Math.abs(Math.sin(t * 0.8)) * 0.15, -mo.z);
       u.legL.rotation.x = Math.sin(t) * 0.6; u.legR.rotation.x = -Math.sin(t) * 0.6;
       u.armL.rotation.x = -Math.sin(t) * 0.8; u.armR.rotation.x = Math.sin(t) * 0.8;
       if (mo.flash > 0) u.body.emissive.setHex(0xffffff);
+      else if (mo.frozen > 0) u.body.emissive.setHex(0x7fd4ff).multiplyScalar(0.85);
       else if (mo.charging > 0) u.body.emissive.setHex(CASTERS[mo.type].color).multiplyScalar(0.4 + 0.4 * Math.sin(time * 40));
       else u.body.emissive.setHex(0x000000);
     });
@@ -954,15 +1014,18 @@
       m.userData.shadow.position.y = 0.02;
     });
     sync(bullets, () => {
-      const m = new THREE.Mesh(G.arrow, M.arrow); m.rotation.x = Math.PI / 2; return m;
+      const m = new THREE.Mesh(G.arrow, M.arrowTier[carry.tier]); m.rotation.x = Math.PI / 2; return m;
     }, (b, m) => { m.position.set(b.x, 1.0, -b.z); });
-    sync(particles, pt => new THREE.Mesh(G.particle, mat(new THREE.Color(`rgb(${pt.color.join(",")})`))),
+    sync(particles, pt => new THREE.Mesh(G.particle, pt.glow ? new THREE.MeshBasicMaterial({ color: new THREE.Color(`rgb(${pt.color.join(",")})`) }) : mat(new THREE.Color(`rgb(${pt.color.join(",")})`))),
       (pt, m) => { m.position.set(pt.x, pt.h, -pt.z); m.rotation.set(pt.life * 9, pt.life * 7, 0); m.scale.setScalar(Math.min(1, pt.life * 2)); });
     for (const [o, m] of meshes) if (m.userData.seen !== frameId) { disposeMesh(m); meshes.delete(o); }
 
     // heroína
     const u = heroMesh.userData, step = Math.sin(hero.walk);
     heroMesh.position.set(hero.x, 0, 0);
+    const bm = M.bowTier[carry.tier];
+    u.stock.material = u.limbs.material = bm;
+    u.gem.material = bm; u.gem.visible = carry.tier >= 2;
     u.legL.rotation.x = step * 0.6; u.legR.rotation.x = -step * 0.6;
     u.cape.rotation.x = 0.15 + Math.abs(step) * 0.1;
     heroMesh.visible = !(hero.hurt > 0 && Math.floor(hero.hurt * 30) % 2 === 0);
@@ -1010,10 +1073,10 @@
 
     // estadísticas
     ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.font = "bold 14px Trebuchet MS, sans-serif";
-    const lines = [`Ballestas: ${hero.shooters}`, `Daño: ${hero.dmg}`, `Vida: ${Math.ceil(hero.hp)}`];
-    ctx.fillStyle = "rgba(10,15,25,0.55)"; ctx.fillRect(10, H - 73, 132, 63);
+    const lines = [`Ballesta: ${TIERS[carry.tier].name}`, `Ballestas: ${hero.shooters}`, `Daño: ${hero.dmg}`, `Vida: ${Math.ceil(hero.hp)}`];
+    ctx.fillStyle = "rgba(10,15,25,0.55)"; ctx.fillRect(10, H - 92, 150, 82);
     ctx.fillStyle = "#f1ead8";
-    lines.forEach((l, i) => ctx.fillText(l, 18, H - 67 + i * 19));
+    lines.forEach((l, i) => ctx.fillText(l, 18, H - 86 + i * 19));
   }
 
   // botón de pausa (también con P o Esc)
@@ -1167,8 +1230,16 @@
           mathPending = false;
           b.classList.add("right");
           document.getElementById("mathQ").textContent = pr.text.replace("?", String(pr.ans));
-          msg.textContent = "¡Correcto! Muy bien."; msg.style.color = "#7dff8a";
-          Sound.gate(true);
+          msg.style.color = "#7dff8a";
+          if (carry.tier < TIERS.length - 1) {
+            carry.tier++;
+            const t = TIERS[carry.tier];
+            msg.textContent = `¡Correcto! Tu ballesta sube a ${t.name.toLowerCase()}: ${["", "sus flechas explotan", "brilla y hace golpes críticos", "congela y rompe a los enemigos"][carry.tier]}.`;
+            Sound.upgrade();
+          } else {
+            msg.textContent = "¡Correcto! Muy bien. Tu ballesta de cristal ya está al máximo.";
+            Sound.gate(true);
+          }
           const next = document.getElementById("endBtn");
           next.classList.remove("hidden"); next.focus();
         } else {
@@ -1206,9 +1277,9 @@
   // conservar el nivel alcanzado si la página se recarga por una nueva versión
   const hot = window.claude && window.claude.hot;
   if (hot) hot.snapshot(() => ({ level, carry }));
-  const boot = d => { if (d && d.level > 1) { level = d.level | 0; if (d.carry) carry = d.carry; } newLevel(); requestAnimationFrame(loop); };
+  const boot = d => { if (d && d.level > 1) { level = d.level | 0; if (d.carry) carry = { ...BASE, ...d.carry }; } newLevel(); requestAnimationFrame(loop); };
   if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data || {});
-  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, get shots() { return shots; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, start() { newLevel(); state = "play"; }, hold(v) { spaceHeld = v; }, DIFF, update: dt => update(dt), render };
+  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, get shots() { return shots; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, set tier(v) { carry.tier = v; }, start() { newLevel(); state = "play"; }, hold(v) { spaceHeld = v; }, DIFF, update: dt => update(dt), render };
 })();
 </script>
 </body>
