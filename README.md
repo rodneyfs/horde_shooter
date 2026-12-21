@@ -12,6 +12,8 @@ Abre `index.html` en cualquier navegador.
 - Arrastra con el ratón o el dedo, o usa ← → / A D, para moverte.
 - Pasa por la puerta que más te convenga.
 - Los brutos y el jefe brillan un momento y lanzan bolas de energía hacia la heroína: se esquivan moviéndose o se destruyen con flechas.
+- Los brutos (los enemigos medianos) a veces embisten: se paran, brillan en rojo con un «¡!», aparece un carril rojo en el suelo y corren en línea recta. Si la heroína se aparta, pasan de largo («¡Esquivado!»).
+- Cada tipo de enemigo tiene su propio cuerpo en 3D: el trasgo con orejas largas y garrote o lanza, el corredor flaco con hocico y cola, el bruto con hombreras de pinchos y puños enormes, y el jefe con armadura, corona, cuernos, capa y hacha. Cada uno sale con pequeñas diferencias de tamaño, tono y adornos. La heroína lleva coleta, carcaj con flechas, capa con broche y sujeta la ballesta con las dos manos.
 - El jefe alterna ese abanico con una roca que lanza en parábola hacia donde está la heroína. Un círculo rojo en el suelo marca dónde caerá; las flechas no la paran, así que solo se esquiva moviéndose.
 - Pausa con el botón de arriba a la izquierda, o con P o Esc. El juego también se pausa solo si cambias de pestaña o de ventana.
 - Hay 10 niveles. Al superar cada nivel hay un reto de matemáticas con números de un dígito (suma, resta, multiplicación y división, por turnos). Hay 4 respuestas; si se elige una incorrecta se marca y se puede volver a intentar. Al acertar se pasa al siguiente nivel. Al superar el nivel 10 se completa la aventura y se puede jugar de nuevo.
