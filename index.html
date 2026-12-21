@@ -58,9 +58,10 @@
     <ul>
       <li>Arrastra (ratón o dedo) o usa ← → / A D para moverte.</li>
       <li>En cada <b>puerta</b> elige el lado que más te conviene: compara las dos operaciones (por ejemplo ×2 o +3) antes de pasar.</li>
-      <li>Los brutos y el jefe brillan y lanzan bolas de energía: esquívalas o destrúyelas con tus flechas.</li>
+      <li>Los brutos y el jefe brillan y lanzan bolas de energía: esquívalas o destrúyelas con tus flechas. El jefe también lanza rocas por el aire: las flechas no las paran, así que apártate del círculo rojo.</li>
       <li>Pausa con el botón de arriba a la izquierda, o con P o Esc.</li>
-      <li>Al superar cada nivel, resuelve una operación (suma, resta, multiplicación o división) para pasar al siguiente. Si aciertas, tu ballesta mejora: madera, hierro (flechas que explotan), oro (brillo y críticos) y cristal (congela y rompe).</li>
+      <li>Son 10 niveles. Al superar cada uno, resuelve una operación (suma, resta, multiplicación o división) para pasar al siguiente.</li>
+      <li>En cada nivel estrenas ballesta y empiezas con 1 más de daño: madera, hierro (explota), plata (atraviesa), oro (críticos) y diamante (congela), cada una con un segundo rango más fuerte.</li>
       <li>Derrota a todos los monstruos del nivel para avanzar. La tecla <b>M</b> (o el altavoz) quita o pone el sonido.</li>
       <li>Mantén pulsada la <b>barra espaciadora</b> (o el botón «Disparar») para disparar. Las flechas van siempre de frente: colócate delante de los monstruos.</li>
     </ul>
@@ -82,7 +83,7 @@
     <p id="endText"></p>
     <div class="stats" id="endStats"></div>
     <div class="math hidden" id="mathBox">
-      <div class="math-title">Reto: resuelve la operación para pasar al siguiente nivel</div>
+      <div class="math-title" id="mathTitle">Reto: resuelve la operación para pasar al siguiente nivel</div>
       <div class="math-q" id="mathQ"></div>
       <div class="math-opts" id="mathOpts"></div>
       <div class="math-msg" id="mathMsg"></div>
@@ -129,8 +130,12 @@
   // hacia donde está la heroína. Se esquivan moviéndose y se destruyen con flechas.
   const CASTERS = {
     bruto: { every: [4.5, 7], charge: 0.7, speed: 7.5, dmg: 7, spread: 0,   color: 0xb46bff },
-    jefe:  { every: [2.5, 3.5], charge: 0.8, speed: 8.5, dmg: 12, spread: 0.9, color: 0xffa020 },
+    jefe:  { every: [2.5, 3.5], charge: 0.8, speed: 8.5, dmg: 12, spread: 0.9, color: 0xffa020, lob: true },
   };
+  // El jefe alterna el abanico con una roca en parábola: va por el aire, las flechas
+  // no la tocan, y cae donde estaba la heroína (un círculo rojo marca el sitio).
+  // Solo se esquiva moviéndose.
+  const LOB = { time: 1.5, height: 4, dmg: 15, radius: 0.9, color: 0xff3b2f };
 
   // Puertas didácticas: las dos opciones cambian la misma estadística con
   // operaciones distintas (+2, x2, -1, ÷2...), para comparar cuál conviene más.
@@ -153,15 +158,26 @@
 
   let state = "menu";   // menu | play | end
   let level = 1;
-  const BASE = { shooters: 1, rate: 4, dmg: 1, tier: 0 };
-  // Rangos de la ballesta: sube uno cada vez que se acierta el reto de matemáticas.
-  // Cada rango cambia el aspecto, el color de las flechas y el efecto al impactar.
+  const BASE = { shooters: 1, rate: 4, dmg: 1 };
+  const MAX_LEVEL = 10;
+  // Una ballesta por nivel: 5 materiales, y cada uno con un segundo rango más fuerte
+  // (madera barnizada, hierro templado, plata pulida, oro labrado, diamante tallado).
+  // mat: 0 madera, 1 hierro, 2 plata, 3 oro, 4 diamante · plus: segundo rango.
+  // Con cada nivel el daño inicial también sube 1.
   const TIERS = [
-    { name: "Madera",  bow: 0x6b4a2a, arrow: 0xffd25a, text: "#ffffff" },
-    { name: "Hierro",  bow: 0x8a9099, arrow: 0xff7a2a, text: "#ffb070" },   // las flechas explotan
-    { name: "Oro",     bow: 0xf2c230, arrow: 0xfff07a, text: "#ffe680" },   // brillo y golpes críticos
-    { name: "Cristal", bow: 0x9fe8ff, arrow: 0xbff4ff, text: "#bff4ff" },   // congela y rompe en hielo
+    { name: "Madera",           mat: 0, plus: false, bow: 0x6b4a2a, arrow: 0xffd25a, text: "#ffffff", desc: "una ballesta sencilla para empezar" },
+    { name: "Madera barnizada", mat: 0, plus: true,  bow: 0x8a5a2b, arrow: 0xffe07a, text: "#ffffff", desc: "más resistente y con más daño" },
+    { name: "Hierro",           mat: 1, plus: false, bow: 0x8a9099, arrow: 0xff7a2a, text: "#ffb070", desc: "sus flechas explotan" },
+    { name: "Hierro templado",  mat: 1, plus: true,  bow: 0x5d6670, arrow: 0xff5a1a, text: "#ff9a50", desc: "explosiones más grandes" },
+    { name: "Plata",            mat: 2, plus: false, bow: 0xc8ced6, arrow: 0xe8f0ff, text: "#e8f0ff", desc: "sus flechas atraviesan a un enemigo" },
+    { name: "Plata pulida",     mat: 2, plus: true,  bow: 0xe6ecf4, arrow: 0xffffff, text: "#ffffff", desc: "sus flechas atraviesan a dos enemigos" },
+    { name: "Oro",              mat: 3, plus: false, bow: 0xf2c230, arrow: 0xfff07a, text: "#ffe680", desc: "brilla y hace golpes críticos" },
+    { name: "Oro labrado",      mat: 3, plus: true,  bow: 0xffd84a, arrow: 0xfff6a0, text: "#fff0a0", desc: "más golpes críticos" },
+    { name: "Diamante",         mat: 4, plus: false, bow: 0x9fe8ff, arrow: 0xbff4ff, text: "#bff4ff", desc: "congela a los enemigos" },
+    { name: "Diamante tallado", mat: 4, plus: true,  bow: 0xd8f8ff, arrow: 0xe8fcff, text: "#e8fcff", desc: "congela más tiempo y, al romperse, el hielo daña a los de al lado" },
   ];
+  const tierOf = lv => Math.min(Math.max(lv, 1), MAX_LEVEL) - 1;
+  const bow = () => TIERS[tierOf(level)];
   let carry = { ...BASE };
   // Solo se dispara mientras se mantiene ESPACIO (o el botón táctil).
   let spaceHeld = false, touchFire = null, queuedShot = false, everFired = false;
@@ -170,13 +186,14 @@
   let hero, monsters, bullets, decor, gates, particles, texts;
   let kills, target, spawned, spawnTimer, gateTimer, decorTimer, time, shake, travel;
 
-  let nextGateStat = "shooters", shots = [];
+  let nextGateStat = "shooters", shots = [], lobs = [];
   function newLevel() {
     nextGateStat = Math.random() < 0.5 ? "shooters" : "dmg";
-    // cada nivel empieza con la ballesta básica: hay que mejorarla eligiendo bien las puertas
+    // cada nivel empieza con 1 ballesta y el daño de su arma (nivel 1 = 1, nivel 2 = 2...)
     spaceHeld = false; touchFire = null; queuedShot = false;
-    hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: carry.shooters, rate: carry.rate, dmg: carry.dmg, ideal: { shooters: carry.shooters, dmg: carry.dmg }, cd: 0, hurt: 0, walk: 0 };
-    monsters = []; bullets = []; gates = []; particles = []; texts = []; shots = [];
+    const startDmg = carry.dmg + tierOf(level);
+    hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: carry.shooters, rate: carry.rate, dmg: startDmg, ideal: { shooters: carry.shooters, dmg: startDmg }, cd: 0, hurt: 0, walk: 0 };
+    monsters = []; bullets = []; gates = []; particles = []; texts = []; shots = []; lobs = [];
     kills = 0; spawned = 0; spawnTimer = 0.5; gateTimer = 2; decorTimer = 0; time = 0; shake = 0; travel = 0;
     target = 40 + level * 15;
     decor = [];
@@ -376,7 +393,9 @@
         noise({ dur: 0.2, vol: 0.03, freq: low ? 600 : 1200, freqEnd: 3000 });
       },
       // efectos de impacto de cada rango de ballesta (suaves y limitados para no saturar)
-      boom() { if (throttle("boom", 0.08)) { noise({ dur: 0.18, vol: 0.07, freq: 260, type: "lowpass" }); tone({ freq: 120, freqEnd: 50, dur: 0.15, vol: 0.06 }); } },
+      lob() { tone({ type: "sine", freq: 140, freqEnd: 70, dur: 0.3, vol: 0.06 }); noise({ dur: 0.35, vol: 0.03, freq: 500, freqEnd: 1500 }); },
+      boom(big) { if (big) { noise({ dur: 0.35, vol: 0.09, freq: 180, type: "lowpass" }); tone({ freq: 90, freqEnd: 35, dur: 0.3, vol: 0.08 }); return; }
+        if (throttle("boom", 0.08)) { noise({ dur: 0.18, vol: 0.07, freq: 260, type: "lowpass" }); tone({ freq: 120, freqEnd: 50, dur: 0.15, vol: 0.06 }); } },
       shine() { if (throttle("shine", 0.1)) [1568, 2093, 2637].forEach((f, i) => tone({ type: "triangle", freq: f, dur: 0.12, vol: 0.025, delay: i * 0.04 })); },
       freeze() { if (throttle("freeze", 0.09)) { tone({ type: "sine", freq: 2400, freqEnd: 1600, dur: 0.08, vol: 0.025 }); noise({ dur: 0.08, vol: 0.02, freq: 6000, type: "highpass" }); } },
       shatter() { if (throttle("shatter", 0.06)) { noise({ dur: 0.25, vol: 0.06, freq: 4500, q: 2 }); [2793, 3520, 2349].forEach((f, i) => tone({ type: "triangle", freq: f, dur: 0.1, vol: 0.025, delay: i * 0.05 })); } },
@@ -542,7 +561,8 @@
       const n = hero.shooters;
       for (let i = 0; i < n; i++) {
         const ox = hero.x + (i - (n - 1) / 2) * LANE_GAP;
-        bullets.push({ x: ox, z: 0.4, vx: 0, vz: 30, life: 1.6 });
+        const t = bow();
+        bullets.push({ x: ox, z: 0.4, vx: 0, vz: 30, life: 1.6, pierce: t.mat === 2 ? (t.plus ? 2 : 1) : 0, hit: null });
       }
     }
 
@@ -550,9 +570,11 @@
     for (const b of bullets) {
       b.x += b.vx * dt; b.z += b.vz * dt; b.life -= dt;
       for (const m of monsters) {
-        if (m.hp <= 0) continue;
+        if (m.hp <= 0 || (b.hit && b.hit.has(m))) continue;
         if (Math.abs(m.z - b.z) < 0.5 + m.r * 0.4 && Math.abs(m.x - b.x) < m.r + 0.1) {
-          b.life = 0;
+          // plata: la flecha sigue de largo y atraviesa a uno (o dos) enemigos más
+          if (b.pierce > 0) { b.pierce--; (b.hit = b.hit || new Set()).add(m); }
+          else b.life = 0;
           arrowHit(m);
           break;
         }
@@ -582,6 +604,22 @@
     }
     shots = shots.filter(sh => !sh.dead && sh.z > -2);
 
+    // Rocas del jefe: vuelan en parábola y no se pueden destruir; al caer hieren si la heroína sigue ahí
+    for (const lb of lobs) {
+      lb.t += dt / LOB.time;
+      if (lb.t >= 1 && !lb.done) {
+        lb.done = true;
+        burst(lb.tx, lb.tz, [150, 110, 80], 16, 1.2);
+        Sound.boom(true);
+        if (Math.abs(hero.x - lb.tx) < LOB.radius) {
+          hero.hp -= LOB.dmg; hero.hurt = 0.3; shake = 0.9;
+          Sound.hurt();
+          addText("-" + LOB.dmg, hero.x, 0.4, "#ff6b6b", 1, 22);
+        }
+      }
+    }
+    lobs = lobs.filter(lb => !lb.done);
+
     // Monstruos
     for (const m of monsters) {
       if (m.hp <= 0) continue;
@@ -602,7 +640,12 @@
       if (cast && m.z > 6 && m.z < 30) {
         if (m.charging > 0) {
           m.charging -= dt;
-          if (m.charging <= 0) {
+          if (m.charging <= 0 && cast.lob && (m.lobNext = !m.lobNext)) {
+            // roca en parábola hacia donde está la heroína ahora
+            lobs.push({ sx: m.x, sz: m.z - m.r, tx: hero.x, tz: 0, t: 0 });
+            Sound.lob();
+            m.castIn = rand(cast.every[0], cast.every[1]);
+          } else if (m.charging <= 0) {
             // sale hacia donde está la heroína ahora; el jefe lanza tres en abanico
             const angles = cast.spread ? [-cast.spread, 0, cast.spread] : [0];
             for (const a of angles) {
@@ -640,33 +683,35 @@
 
   // Impacto de una flecha según el rango de la ballesta
   function arrowHit(m) {
-    const tier = carry.tier;
+    const t = bow();
     let dmg = hero.dmg;
-    if (tier === 2 && Math.random() < 0.2) {              // oro: brillo y crítico x2
+    if (t.mat === 3 && Math.random() < (t.plus ? 0.3 : 0.2)) {   // oro: brillo y crítico x2
       dmg *= 2;
       addText("¡x2!", m.x, m.z + 0.3, "#ffe680", 0.8, 20);
       sparkle(m.x, m.z, 10);
       Sound.shine();
-    } else if (tier === 2) sparkle(m.x, m.z, 3);
+    } else if (t.mat === 3) sparkle(m.x, m.z, 3);
+    if (t.mat === 2) sparkle(m.x, m.z, 2, [230, 240, 255]);      // plata: destello al atravesar
     m.hp -= dmg; m.flash = 0.08;
-    addText(String(dmg), m.x, m.z, TIERS[tier].text, 0.6, 16);
-    if (tier === 1) {                                     // hierro: la flecha explota
-      burst(m.x, m.z, [255, 140, 40], 8, 1.2);
+    addText(String(dmg), m.x, m.z, t.text, 0.6, 16);
+    if (t.mat === 1) {                                           // hierro: la flecha explota
+      burst(m.x, m.z, [255, 140, 40], t.plus ? 12 : 8, t.plus ? 1.5 : 1.2);
       Sound.boom();
-      const splash = Math.max(1, Math.round(hero.dmg * 0.3));
+      const splash = Math.max(1, Math.round(hero.dmg * (t.plus ? 0.45 : 0.3)));
+      const reach = t.plus ? 1.5 : 1.1;
       for (const o of monsters) {
         if (o === m || o.hp <= 0) continue;
-        if (Math.hypot(o.x - m.x, o.z - m.z) < 1.1) { o.hp -= splash; o.flash = 0.08; if (o.hp <= 0) killMonster(o); }
+        if (Math.hypot(o.x - m.x, o.z - m.z) < reach) { o.hp -= splash; o.flash = 0.08; if (o.hp <= 0) killMonster(o); }
       }
     }
-    if (tier === 3) {                                     // cristal: congela; si muere congelado, se rompe
-      m.frozen = 1.2;
+    if (t.mat === 4) {                                           // diamante: congela; si muere congelado, se rompe
+      m.frozen = t.plus ? 2 : 1.2;
       Sound.freeze();
     }
     if (m.hp <= 0) killMonster(m);
   }
-  function sparkle(x, z, n) {
-    for (let i = 0; i < n; i++) particles.push({ x: x + rand(-0.4, 0.4), z, h: rand(0.6, 1.8), vx: rand(-1, 1), vz: rand(-1, 1), vh: rand(1, 3), life: rand(0.4, 0.8), color: [255, 236, 140], glow: true });
+  function sparkle(x, z, n, color = [255, 236, 140]) {
+    for (let i = 0; i < n; i++) particles.push({ x: x + rand(-0.4, 0.4), z, h: rand(0.6, 1.8), vx: rand(-1, 1), vz: rand(-1, 1), vh: rand(1, 3), life: rand(0.4, 0.8), color, glow: true });
   }
 
   function killMonster(m) {
@@ -675,6 +720,13 @@
     if (m.frozen > 0) {                                   // se rompe en trozos de hielo
       burst(m.x, m.z, [190, 240, 255], m.type === "jefe" ? 50 : 18);
       Sound.shatter();
+      // diamante tallado: los trozos de hielo dañan a los monstruos de al lado
+      if (bow().mat === 4 && bow().plus) {
+        for (const o of monsters) {
+          if (o === m || o.hp <= 0) continue;
+          if (Math.hypot(o.x - m.x, o.z - m.z) < 1.3) { o.hp -= hero.dmg; o.flash = 0.08; o.frozen = Math.max(o.frozen, 0.8); if (o.hp <= 0) killMonster(o); }
+        }
+      }
     } else burst(m.x, m.z, m.color, m.type === "jefe" ? 50 : 12);
     if (m.type === "jefe") { shake = 1.2; addText("¡JEFE DERROTADO!", m.x, m.z, "#ffd77a", 1.8, 30); }
   }
@@ -697,7 +749,13 @@
     const btn = document.getElementById("endBtn");
     document.getElementById("endStats").textContent =
       `Ballestas: ${hero.shooters} · Daño: ${hero.dmg}`;
-    if (win) {
+    if (win && level >= MAX_LEVEL) {
+      title.textContent = "¡Aventura completada!";
+      text.textContent = `Superaste los ${MAX_LEVEL} niveles de la Senda de la Horda con tu ballesta de ${bow().name.toLowerCase()}.`;
+      btn.textContent = "Jugar de nuevo";
+      advance = true;
+      showMath();
+    } else if (win) {
       title.textContent = `¡Nivel ${level} superado!`;
       text.textContent = `Derrotaste ${target} monstruos. La próxima horda será más grande y más dura.`;
       btn.textContent = "Siguiente nivel";
@@ -790,9 +848,12 @@
     boots: mat(0x3b2c22), belt: mat(0xc9a45c), wood: mat(0x6b4a2a), string: mat(0xdddddd),
     eyeWhite: mat(0xffffff), pupil: mat(0x1a1010), horn: mat(0xebe1c8),
     arrow: new THREE.MeshBasicMaterial({ color: 0xffd25a }),
-    bowTier: TIERS.map((t, i) => new THREE.MeshLambertMaterial({ color: t.bow, emissive: i >= 2 ? t.bow : 0x000000, emissiveIntensity: i === 3 ? 0.5 : 0.25, transparent: i === 3, opacity: i === 3 ? 0.85 : 1 })),
+    bowTier: TIERS.map(t => new THREE.MeshLambertMaterial({ color: t.bow, emissive: t.mat >= 2 ? t.bow : 0x000000, emissiveIntensity: t.mat === 4 ? 0.5 : (t.plus ? 0.35 : 0.2), transparent: t.mat === 4, opacity: t.mat === 4 ? 0.85 : 1 })),
     arrowTier: TIERS.map(t => new THREE.MeshBasicMaterial({ color: t.arrow })),
     glowParticle: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    lobRock: new THREE.MeshLambertMaterial({ color: 0x7a5a44, emissive: 0xff3b2f, emissiveIntensity: 0.35 }),
+    lobRing: new THREE.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }),
+    lobFill: new THREE.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }),
     gatePanel: new THREE.MeshLambertMaterial({ color: 0x4a96eb, transparent: true, opacity: 0.38, depthWrite: false }),
     gateWorse: new THREE.MeshLambertMaterial({ color: 0xeb5a5a, transparent: true, opacity: 0.38, depthWrite: false }),
     gatePicked: new THREE.MeshLambertMaterial({ color: 0x78e68c, transparent: true, opacity: 0.45, depthWrite: false }),
@@ -802,6 +863,8 @@
   const G = {
     box: new THREE.BoxGeometry(1, 1, 1),
     sphere: new THREE.SphereGeometry(1, 16, 12),
+    ring: new THREE.RingGeometry(0.85, 1, 32),
+    disc: new THREE.CircleGeometry(1, 32),
     cone: new THREE.ConeGeometry(1, 1, 8),
     cyl: new THREE.CylinderGeometry(1, 1, 1, 10),
     rock: new THREE.DodecahedronGeometry(1, 0),
@@ -1013,8 +1076,29 @@
       m.userData.glow.scale.setScalar((sh.big ? 0.4 : 0.3) * k);
       m.userData.shadow.position.y = 0.02;
     });
+    sync(lobs, () => {
+      const g = new THREE.Group();
+      const rock = new THREE.Mesh(G.sphere, M.lobRock);
+      rock.scale.setScalar(0.32); rock.castShadow = true;
+      const ring = new THREE.Mesh(G.ring, M.lobRing);
+      ring.rotation.x = -Math.PI / 2;
+      const fill = new THREE.Mesh(G.disc, M.lobFill);
+      fill.rotation.x = -Math.PI / 2;
+      g.add(rock, ring, fill); g.userData = { rock, ring, fill };
+      return g;
+    }, (lb, m) => {
+      const u = m.userData, p = Math.min(1, lb.t);
+      m.position.set(0, 0, 0);
+      u.rock.position.set(lb.sx + (lb.tx - lb.sx) * p, 0.6 + LOB.height * 4 * p * (1 - p), -(lb.sz + (lb.tz - lb.sz) * p));
+      u.rock.rotation.set(p * 9, p * 6, 0);
+      // círculo rojo en el suelo: marca dónde caerá y se va llenando
+      u.ring.position.set(lb.tx, 0.03, -lb.tz);
+      u.ring.scale.setScalar(LOB.radius * (1 + 0.06 * Math.sin(time * 20)));
+      u.fill.position.set(lb.tx, 0.025, -lb.tz);
+      u.fill.scale.setScalar(LOB.radius * p);
+    });
     sync(bullets, () => {
-      const m = new THREE.Mesh(G.arrow, M.arrowTier[carry.tier]); m.rotation.x = Math.PI / 2; return m;
+      const m = new THREE.Mesh(G.arrow, M.arrowTier[tierOf(level)]); m.rotation.x = Math.PI / 2; return m;
     }, (b, m) => { m.position.set(b.x, 1.0, -b.z); });
     sync(particles, pt => new THREE.Mesh(G.particle, pt.glow ? new THREE.MeshBasicMaterial({ color: new THREE.Color(`rgb(${pt.color.join(",")})`) }) : mat(new THREE.Color(`rgb(${pt.color.join(",")})`))),
       (pt, m) => { m.position.set(pt.x, pt.h, -pt.z); m.rotation.set(pt.life * 9, pt.life * 7, 0); m.scale.setScalar(Math.min(1, pt.life * 2)); });
@@ -1023,9 +1107,9 @@
     // heroína
     const u = heroMesh.userData, step = Math.sin(hero.walk);
     heroMesh.position.set(hero.x, 0, 0);
-    const bm = M.bowTier[carry.tier];
+    const bm = M.bowTier[tierOf(level)];
     u.stock.material = u.limbs.material = bm;
-    u.gem.material = bm; u.gem.visible = carry.tier >= 2;
+    u.gem.material = bm; u.gem.visible = bow().mat >= 3 || (bow().plus && bow().mat >= 1);
     u.legL.rotation.x = step * 0.6; u.legR.rotation.x = -step * 0.6;
     u.cape.rotation.x = 0.15 + Math.abs(step) * 0.1;
     heroMesh.visible = !(hero.hurt > 0 && Math.floor(hero.hurt * 30) % 2 === 0);
@@ -1063,7 +1147,7 @@
     ctx.textAlign = "center"; ctx.textBaseline = "bottom";
     ctx.font = "bold 15px Trebuchet MS, sans-serif";
     ctx.fillStyle = "#fff"; ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 3;
-    const label = `Nivel ${level} · ¡Derrota ${target} monstruos!`;
+    const label = `Nivel ${level}/${MAX_LEVEL} · ¡Derrota ${target} monstruos!`;
     ctx.strokeText(label, W / 2, by - 3); ctx.fillText(label, W / 2, by - 3);
     ctx.fillStyle = "rgba(20,10,10,0.75)"; ctx.fillRect(bx, by, bw, bh);
     ctx.fillStyle = "#d8402f"; ctx.fillRect(bx, by, bw * (kills / target), bh);
@@ -1073,8 +1157,9 @@
 
     // estadísticas
     ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.font = "bold 14px Trebuchet MS, sans-serif";
-    const lines = [`Ballesta: ${TIERS[carry.tier].name}`, `Ballestas: ${hero.shooters}`, `Daño: ${hero.dmg}`, `Vida: ${Math.ceil(hero.hp)}`];
-    ctx.fillStyle = "rgba(10,15,25,0.55)"; ctx.fillRect(10, H - 92, 150, 82);
+    const lines = [`Arma: ${bow().name}`, `Ballestas: ${hero.shooters}`, `Daño: ${hero.dmg}`, `Vida: ${Math.ceil(hero.hp)}`];
+    const boxW = Math.max(150, ...lines.map(l => ctx.measureText(l).width + 16));
+    ctx.fillStyle = "rgba(10,15,25,0.55)"; ctx.fillRect(10, H - 92, boxW, 82);
     ctx.fillStyle = "#f1ead8";
     lines.forEach((l, i) => ctx.fillText(l, 18, H - 86 + i * 19));
   }
@@ -1213,6 +1298,9 @@
   function showMath() {
     const pr = makeProblem(level);
     mathPending = true;
+    document.getElementById("mathTitle").textContent = level >= MAX_LEVEL
+      ? "Último reto: resuelve la operación para terminar la aventura"
+      : "Reto: resuelve la operación para pasar al siguiente nivel";
     document.getElementById("mathBox").classList.remove("hidden");
     document.getElementById("endBtn").classList.add("hidden");
     document.getElementById("mathQ").textContent = pr.text;
@@ -1231,14 +1319,13 @@
           b.classList.add("right");
           document.getElementById("mathQ").textContent = pr.text.replace("?", String(pr.ans));
           msg.style.color = "#7dff8a";
-          if (carry.tier < TIERS.length - 1) {
-            carry.tier++;
-            const t = TIERS[carry.tier];
-            msg.textContent = `¡Correcto! Tu ballesta sube a ${t.name.toLowerCase()}: ${["", "sus flechas explotan", "brilla y hace golpes críticos", "congela y rompe a los enemigos"][carry.tier]}.`;
+          if (level < MAX_LEVEL) {
+            const t = TIERS[tierOf(level + 1)];
+            msg.textContent = `¡Correcto! En el nivel ${level + 1} usarás la ballesta de ${t.name.toLowerCase()} (${t.desc}) y empezarás con daño ${carry.dmg + tierOf(level + 1)}.`;
             Sound.upgrade();
           } else {
-            msg.textContent = "¡Correcto! Muy bien. Tu ballesta de cristal ya está al máximo.";
-            Sound.gate(true);
+            msg.textContent = "¡Correcto! ¡Eres la gran guardiana de la Senda!";
+            Sound.upgrade();
           }
           const next = document.getElementById("endBtn");
           next.classList.remove("hidden"); next.focus();
@@ -1260,7 +1347,7 @@
   function continueGame() {
     if (state !== "end" || mathPending) return;
     Sound.unlock();
-    if (advance) { level++; advance = false; }
+    if (advance) { level = level >= MAX_LEVEL ? 1 : level + 1; advance = false; }
     document.getElementById("endScreen").classList.add("hidden");
     confetti = [];
     newLevel(); state = "play";
@@ -1277,9 +1364,9 @@
   // conservar el nivel alcanzado si la página se recarga por una nueva versión
   const hot = window.claude && window.claude.hot;
   if (hot) hot.snapshot(() => ({ level, carry }));
-  const boot = d => { if (d && d.level > 1) { level = d.level | 0; if (d.carry) carry = { ...BASE, ...d.carry }; } newLevel(); requestAnimationFrame(loop); };
+  const boot = d => { if (d && d.level > 1) { level = Math.min(MAX_LEVEL, d.level | 0); } newLevel(); requestAnimationFrame(loop); };
   if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data || {});
-  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, get shots() { return shots; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, set tier(v) { carry.tier = v; }, start() { newLevel(); state = "play"; }, hold(v) { spaceHeld = v; }, DIFF, update: dt => update(dt), render };
+  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, get shots() { return shots; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, get lobs() { return lobs; }, MAX_LEVEL, start() { newLevel(); state = "play"; }, hold(v) { spaceHeld = v; }, DIFF, update: dt => update(dt), render };
 })();
 </script>
 </body>
