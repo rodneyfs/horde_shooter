@@ -1,6 +1,6 @@
 # Senda de la Horda
 
-Juego sencillo de hordas en un solo archivo HTML: una guardiana avanza por un camino del bosque, su ballesta dispara sola contra los monstruos que bajan, y en el camino aparecen puertas que mejoran (azules) o empeoran (rojas) sus disparos.
+Juego sencillo de hordas en un solo archivo HTML: una guardiana avanza por un camino del bosque, su ballesta dispara sola contra los monstruos que bajan, y en el camino aparecen mejoras flotantes que suben (azul) o bajan (rojo) sus disparos.
 
 ## Cómo jugar
 
@@ -22,6 +22,9 @@ Abre `index.html` en cualquier navegador.
 - El jefe alterna ese abanico con una roca que lanza en parábola hacia donde está la heroína. Un círculo rojo en el suelo marca dónde caerá; las flechas no la paran, así que solo se esquiva moviéndose.
 - Pausa con el botón de arriba a la izquierda, o con P o Esc. El juego también se pausa solo si cambias de pestaña o de ventana.
 - Al ganar un nivel la heroína se gira hacia el jugador, la cámara se acerca y celebra con un gesto que cambia en cada nivel (saludo, salto, giro y baile). Al completar el nivel 10 hay una fiesta más larga con fuegos artificiales. La celebración se salta con un toque o una tecla, y después sale el reto de matemáticas.
+- La pantalla de inicio solo tiene «Jugar» y «? Ayuda». La explicación de cómo se juega está en la ayuda, que también se abre desde la pausa.
+- Cada nivel termina con un jefe distinto: Rey Trasgo, Gran Hongo, Gólem de Piedra, Reina Topo, Rey Calabaza, Conde Murciélago, Dragoncito, Reina Gelatina, Mago Búho y Rey de la Horda. Al llegar se anuncia su nombre.
+- Los enemigos siempre caminan hacia delante sobre el camino (nunca retroceden).
 - Hay 10 niveles. Al superar cada nivel hay un reto de matemáticas con números de un dígito (suma, resta, multiplicación y división, por turnos). Hay 4 respuestas; si se elige una incorrecta se marca y se puede volver a intentar. Al acertar se pasa al siguiente nivel. Al superar el nivel 10 se completa la aventura y se puede jugar de nuevo.
 - En cada nivel la heroína estrena ballesta y empieza con 1 más de daño (nivel 1 = daño 1, nivel 10 = daño 10). Hay 5 materiales y cada uno tiene un segundo rango más fuerte:
   1. Madera · 2. Madera barnizada: sin efecto especial.
@@ -30,5 +33,5 @@ Abre `index.html` en cualquier navegador.
   7. Oro · 8. Oro labrado: brillo y golpes críticos x2 (20 %, y 30 % el labrado).
   9. Diamante · 10. Diamante tallado: congela y frena al enemigo; si muere congelado se rompe en hielo. El tallado congela más tiempo y su hielo daña a los de al lado.
 - Derrota todos los monstruos del nivel para pasar al siguiente. Al final de cada nivel aparece un jefe.
-- Cada puerta tiene dos lados que cambian la misma estadística (Ballestas o Daño) con operaciones distintas: +1, +2, +3, ×2, -1, -2 o ÷2. Un pilar en el centro obliga a elegir uno, y el lado que te deja menos se ve en rojo suave. Las puertas de Ballestas y de Daño se van alternando. Al pasar, el juego muestra la cuenta y si había una opción mejor.
+- Cada puerta tiene dos lados que cambian la misma estadística (Ballestas o Daño) con operaciones distintas: +1, +2, +3, ×2, -1, -2 o ÷2. Las mejoras flotan en el aire, sin marco ni columna: solo cuenta el lado por el que pasa la heroína, y el que te deja menos se ve en rojo suave. Las puertas de Ballestas y de Daño se van alternando. Al pasar, el juego muestra la cuenta y si había una opción mejor.
 - Cada nivel empieza con 1 ballesta y el daño de su arma. La vida de los monstruos crece según el poder que tendría quien eligiera siempre la mejor puerta, así que para ganar hay que elegir bien casi siempre.
