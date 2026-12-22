@@ -205,7 +205,7 @@
   function newLevel() {
     nextGateStat = Math.random() < 0.5 ? "shooters" : "dmg";
     // cada nivel empieza con 1 ballesta y el daño de su arma (nivel 1 = 1, nivel 2 = 2...)
-    spaceHeld = false; touchFire = null; queuedShot = false;
+    spaceHeld = false; touchFire = null; queuedShot = false; celeb = null;
     const startDmg = carry.dmg + tierOf(level);
     hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: carry.shooters, rate: carry.rate, dmg: startDmg, ideal: { shooters: carry.shooters, dmg: startDmg }, cd: 0, hurt: 0, walk: 0 };
     monsters = []; bullets = []; gates = []; particles = []; texts = []; shots = []; lobs = []; pendingSpawns = [];
@@ -476,6 +476,7 @@
     Sound.unlock();
     if (e.key.toLowerCase() === "m" && !e.repeat) Sound.toggleMute();
     if ((e.key.toLowerCase() === "p" || e.key === "Escape") && !e.repeat) togglePause();
+    if (state === "celebrate" && !e.repeat && celeb.t > 0.4 && e.key.toLowerCase() !== "m") endCelebration();
     if (e.code === "Space") {
       e.preventDefault();
       if (state === "play" && !e.repeat) { spaceHeld = true; queuedShot = true; }
@@ -491,6 +492,7 @@
     Sound.unlock();
     if (inMuteButton(e.clientX, e.clientY)) { Sound.toggleMute(); return; }
     if (inPauseButton(e.clientX, e.clientY)) { togglePause(); return; }
+    if (state === "celebrate") { if (celeb.t > 0.4) endCelebration(); return; }
     if (state === "play" && inFireButton(e.clientX, e.clientY)) {
       touchFire = e.pointerId; queuedShot = true; canvas.setPointerCapture(e.pointerId); return;
     }
@@ -824,13 +826,86 @@
   }
   function addText(str, x, z, color, life, size) { texts.push({ str, x, z, color, life, max: life, size, rise: 0 }); }
 
+  // Celebración al ganar: la heroína se gira hacia el jugador, la cámara se acerca
+  // y hace un gesto distinto según el nivel. Dura poco y se salta con un toque o una tecla.
+  // Después sale la ventana del nivel con el reto de matemáticas.
+  const CELEB_MOVES = ["saludo", "salto", "giro", "baile"];
+  const CELEB_TIME = 3, CELEB_TIME_FINAL = 5.5, CELEB_TURN = 0.6;
+  let celeb = null;
   function finish(win) {
-    state = "end";
     // sin temblor al terminar, y nada del juego queda "pulsado" que bloquee el botón
     shake = 0; dragging = false; spaceHeld = false; touchFire = null; queuedShot = false;
-    confetti = win ? makeConfetti() : [];
     Sound.stopMusic();
-    if (win) Sound.victory(); else Sound.defeat();
+    if (win) {
+      Sound.victory();
+      state = "celebrate"; hero.hurt = 0;
+      const final = level >= MAX_LEVEL;
+      celeb = { t: 0, move: final ? "fiesta" : CELEB_MOVES[(level - 1) % CELEB_MOVES.length], dur: final ? CELEB_TIME_FINAL : CELEB_TIME, final, done: false };
+      for (const m of monsters) burst(m.x, m.z, m.color, 8);      // lo que quede en el camino se esfuma
+      monsters = []; shots = []; lobs = []; bullets = []; pendingSpawns = []; gates = [];   // nada tapa a la heroína
+      confetti = makeConfetti(final ? 320 : 180);
+      return;
+    }
+    state = "end";
+    confetti = [];
+    Sound.defeat();
+    showEndScreen(false);
+  }
+  function updateCelebration(dt) {
+    time += dt; celeb.t += dt;
+    for (const p of particles) { p.x += p.vx * dt; p.z += p.vz * dt; p.h += p.vh * dt; p.vh -= 14 * dt; p.life -= dt; if (p.h < 0) { p.h = 0; p.vh *= -0.3; } }
+    particles = particles.filter(p => p.life > 0);
+    for (const t of texts) { t.life -= dt; t.rise += dt * 1.6; }
+    texts = texts.filter(t => t.life > 0);
+    if (celeb.final && Math.random() < dt * 3) {                  // fuegos artificiales en la gran fiesta
+      const fx = hero.x + rand(-3, 3), fz = rand(3, 9);
+      burst(fx, fz, pick([[255, 215, 120], [255, 92, 138], [125, 255, 138], [111, 195, 255]]), 22, 1.6);
+      Sound.shine();
+    }
+    updateConfetti(dt);
+    if (state === "celebrate" && celeb.t >= celeb.dur) endCelebration();
+  }
+  function endCelebration() {
+    if (state !== "celebrate") return;
+    celeb.done = true;
+    state = "end";
+    showEndScreen(true);
+  }
+  const smooth = k => { k = Math.max(0, Math.min(1, k)); return k * k * (3 - 2 * k); };
+  // pose de la heroína durante la celebración (y mientras se ve la ventana del nivel)
+  function celebratePose(u) {
+    const tt = Math.max(0, celeb.t - CELEB_TURN);
+    const move = celeb.move === "fiesta" ? CELEB_MOVES[Math.floor(tt / 1.2) % CELEB_MOVES.length] : celeb.move;
+    let y = 0, spin = 0, sway = 0;
+    const armZ = [null, null];                                     // ángulo de cada brazo (null = sujeta la ballesta)
+    if (move === "saludo") {
+      armZ[1] = 2.6 + 0.35 * Math.sin(tt * 14);
+    } else if (move === "salto") {
+      y = Math.abs(Math.sin(tt * Math.PI * 1.6)) * 0.55;
+      armZ[0] = -2.7; armZ[1] = 2.7;
+    } else if (move === "giro") {
+      spin = smooth((tt % 1.4) / 0.9) * Math.PI * 2;
+      y = Math.sin(Math.min(1, (tt % 1.4) / 0.9) * Math.PI) * 0.25;
+      armZ[0] = -1.6; armZ[1] = 1.6;
+    } else {                                                       // baile
+      sway = Math.sin(tt * 8) * 0.16;
+      y = Math.abs(Math.sin(tt * 8)) * 0.12;
+      armZ[0] = -(1.6 + 1.1 * Math.max(0, Math.sin(tt * 8)));
+      armZ[1] = 1.6 + 1.1 * Math.max(0, -Math.sin(tt * 8));
+    }
+    if (celeb.t < CELEB_TURN) { y = 0; spin = 0; sway = 0; armZ[0] = armZ[1] = null; }
+    heroMesh.position.y = y;
+    heroMesh.rotation.set(0, Math.PI * smooth(celeb.t / CELEB_TURN) + spin, sway);
+    const anyUp = armZ[0] !== null || armZ[1] !== null;
+    u.arms.forEach((a, i) => {
+      if (armZ[i] === null) a.rotation.set(anyUp ? -0.4 : -1.0, 0, (i ? 1 : -1) * 0.35);
+      else a.rotation.set(0, 0, armZ[i]);
+    });
+    u.bow.visible = !anyUp;                                        // con los brazos arriba, la ballesta va a la espalda
+    const step = Math.sin(tt * 8) * (y > 0.02 ? 0.4 : 0);
+    u.legL.rotation.x = step; u.legR.rotation.x = -step;
+  }
+  function showEndScreen(win) {
     const title = document.getElementById("endTitle");
     const text = document.getElementById("endText");
     const btn = document.getElementById("endBtn");
@@ -1302,8 +1377,9 @@
       detail(G.sphere, T.pink, 0.045, 0.025, 0.015, sd * 0.19, 1.07, 0.23, f);
     }
     smile(f, 1.05, 0.27, 0.035, false);
+    const arms = [];
     for (const sd of [-1, 1]) {
-      const a = rot(pivot(f, sd * 0.2, 0.84, 0), -1.0, 0, sd * 0.35);
+      const a = rot(pivot(f, sd * 0.2, 0.84, 0), -1.0, 0, sd * 0.35); arms.push(a);
       blob(G.sphere, T.hTunicDark, 0.06, 0.12, 0.06, 0, -0.08, 0, a, 0.02);
       blob(G.sphere, T.hSkin, 0.055, 0.055, 0.055, 0, -0.2, 0, a, 0.02);
     }
@@ -1318,7 +1394,7 @@
     detail(G.cyl, T.wood, 0.012, 0.36, 0.012, 0, 0.06, 0.1, bw).rotation.x = Math.PI / 2;
     const gem = blob(G.sphere, M.bowTier[0], 0.045, 0.045, 0.045, 0, 0.06, -0.05, bw, 0.015);
     f.scale.setScalar(1.15);
-    g.userData = { legL: legs[0], legR: legs[1], cape: capeP, bowParts: [stock, arc, ...tips], gem };
+    g.userData = { legL: legs[0], legR: legs[1], cape: capeP, bowParts: [stock, arc, ...tips], gem, arms, bow: bw };
     return g;
   }
   const heroMesh = makeHero();
@@ -1398,7 +1474,11 @@
 
     camera.position.copy(CAM_POS);
     if (shake > 0 && state === "play") camera.position.add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(shake * 0.15));
-    camera.lookAt(CAM_LOOK);
+    if (celeb) {                                       // la cámara se acerca para verle la cara
+      const k = smooth(celeb.t / 0.9);
+      camera.position.lerp(v3.set(hero.x, 1.75, 4.4), k);
+      camera.lookAt(CAM_LOOK.x + (hero.x - CAM_LOOK.x) * k, CAM_LOOK.y + (1.05 - CAM_LOOK.y) * k, CAM_LOOK.z + (0 - CAM_LOOK.z) * k);
+    } else camera.lookAt(CAM_LOOK);
 
     sync(decor, makeDecor, (d, m) => { m.position.set(d.x, 0, -d.z); });
     sync(gates, makeGate, (gt, m) => {
@@ -1495,6 +1575,11 @@
     u.gem.material = bm; u.gem.visible = bow().mat >= 3 || (bow().plus && bow().mat >= 1);
     u.legL.rotation.x = step * 0.6; u.legR.rotation.x = -step * 0.6;
     u.cape.rotation.x = 0.15 + Math.abs(step) * 0.1;
+    if (celeb) celebratePose(u);
+    else {
+      heroMesh.position.y = 0; heroMesh.rotation.set(0, 0, 0); u.bow.visible = true;
+      u.arms.forEach((a, i) => a.rotation.set(-1.0, 0, (i ? 1 : -1) * 0.35));
+    }
     heroMesh.visible = !(hero.hurt > 0 && Math.floor(hero.hurt * 30) % 2 === 0);
 
     renderer.render(scene, camera);
@@ -1569,6 +1654,18 @@
     ctx.stroke();
   }
 
+  function drawCelebration() {
+    const a = Math.min(1, celeb.t * 2);
+    ctx.save(); ctx.globalAlpha = a; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.lineJoin = "round"; ctx.strokeStyle = "rgba(0,0,0,0.6)";
+    const s = 1 + 0.06 * Math.sin(time * 6);
+    ctx.font = `bold ${Math.round(Math.min(44, W / 10) * s)}px Trebuchet MS, sans-serif`; ctx.lineWidth = 7;
+    const title = celeb.final ? "¡Aventura completada!" : "¡Nivel superado!";
+    ctx.strokeText(title, W / 2, H * 0.16); ctx.fillStyle = "#ffd77a"; ctx.fillText(title, W / 2, H * 0.16);
+    ctx.font = "bold 16px Trebuchet MS, sans-serif"; ctx.lineWidth = 4;
+    ctx.strokeText("Toca para continuar", W / 2, H - 40); ctx.fillStyle = "#fff"; ctx.fillText("Toca para continuar", W / 2, H - 40);
+    ctx.restore();
+  }
   function drawFirePrompt() {
     const r = fireButtonRect();
     const pressed = spaceHeld || touchFire !== null;
@@ -1606,9 +1703,11 @@
     ctx.clearRect(0, 0, W, H);
     if (hero) {
       render3d();
-      if (state !== "menu") { drawOverlayBars(); drawTexts(); drawHUD(); drawMuteButton(); }
+      // en la celebración solo se ven la heroína, los textos y el confeti
+      if (state !== "menu") { if (state !== "celebrate") drawOverlayBars(); drawTexts(); if (state !== "celebrate") drawHUD(); drawMuteButton(); }
       if (state === "play") drawPauseButton();
       if (state === "play") drawFirePrompt();
+      if (state === "celebrate") drawCelebration();
     }
     drawConfetti();
   }
@@ -1616,9 +1715,9 @@
   // ---------- Confeti al ganar ----------
   let confetti = [], advance = false;
   const CONFETTI_COLORS = ["#ffd77a", "#ff5c8a", "#7dff8a", "#6fc3ff", "#ffffff", "#e0a83a"];
-  function makeConfetti() {
+  function makeConfetti(n = 180) {
     const out = [];
-    for (let i = 0; i < 180; i++) {
+    for (let i = 0; i < n; i++) {
       out.push({ x: rand(0, W), y: rand(-H * 0.6, -10), vx: rand(-60, 60), vy: rand(80, 220),
         rot: rand(0, 6.28), vr: rand(-8, 8), w: rand(6, 11), h: rand(3, 6), c: pick(CONFETTI_COLORS) });
     }
@@ -1644,6 +1743,7 @@
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     if (state === "play") update(dt);
+    else if (celeb && (state === "celebrate" || state === "end")) updateCelebration(dt);
     else if (hero && state !== "pause") { time += dt; updateConfetti(dt); }
     render();
     requestAnimationFrame(loop);
@@ -1749,7 +1849,7 @@
   if (hot) hot.snapshot(() => ({ level, carry }));
   const boot = d => { if (d && d.level > 1) { level = Math.min(MAX_LEVEL, d.level | 0); } newLevel(); requestAnimationFrame(loop); };
   if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data || {});
-  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, get shots() { return shots; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, get lobs() { return lobs; }, MAX_LEVEL, start() { newLevel(); state = "play"; }, hold(v) { spaceHeld = v; }, DIFF, update: dt => update(dt), render };
+  window.__game = { get state() { return state; }, get kills() { return kills; }, get target() { return target; }, get hero() { return hero; }, get gates() { return gates; }, get monsters() { return monsters; }, get shots() { return shots; }, set level(v) { level = v; }, get level() { return level; }, reset() { level = 1; carry = { ...BASE }; }, get lobs() { return lobs; }, MAX_LEVEL, start() { newLevel(); state = "play"; }, get celeb() { return celeb; }, skip: () => endCelebration(), tick: dt => updateCelebration(dt), hold(v) { spaceHeld = v; }, DIFF, update: dt => update(dt), render };
 })();
 </script>
 </body>

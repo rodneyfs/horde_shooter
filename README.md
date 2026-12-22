@@ -21,6 +21,7 @@ Abre `index.html` en cualquier navegador.
   - Nivel 8, gelatina: al morir se divide en dos gelatinas pequeñas (estas no cuentan para el objetivo del nivel).
 - El jefe alterna ese abanico con una roca que lanza en parábola hacia donde está la heroína. Un círculo rojo en el suelo marca dónde caerá; las flechas no la paran, así que solo se esquiva moviéndose.
 - Pausa con el botón de arriba a la izquierda, o con P o Esc. El juego también se pausa solo si cambias de pestaña o de ventana.
+- Al ganar un nivel la heroína se gira hacia el jugador, la cámara se acerca y celebra con un gesto que cambia en cada nivel (saludo, salto, giro y baile). Al completar el nivel 10 hay una fiesta más larga con fuegos artificiales. La celebración se salta con un toque o una tecla, y después sale el reto de matemáticas.
 - Hay 10 niveles. Al superar cada nivel hay un reto de matemáticas con números de un dígito (suma, resta, multiplicación y división, por turnos). Hay 4 respuestas; si se elige una incorrecta se marca y se puede volver a intentar. Al acertar se pasa al siguiente nivel. Al superar el nivel 10 se completa la aventura y se puede jugar de nuevo.
 - En cada nivel la heroína estrena ballesta y empieza con 1 más de daño (nivel 1 = daño 1, nivel 10 = daño 10). Hay 5 materiales y cada uno tiene un segundo rango más fuerte:
   1. Madera · 2. Madera barnizada: sin efecto especial.
