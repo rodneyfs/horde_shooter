@@ -17,6 +17,7 @@
   .panel {
     background: linear-gradient(#2b3447, #1b2232); color: #f1ead8; border: 3px solid #c9a45c;
     border-radius: 16px; padding: 28px 32px; max-width: 420px; width: calc(100% - 40px); text-align: center;
+    max-height: calc(100% - 24px); overflow-y: auto;   /* en pantallas bajas el texto se desplaza y el botón sigue alcanzable */
     box-shadow: 0 12px 40px rgba(0,0,0,0.5);
   }
   .panel h1 { font-size: 34px; color: #ffd77a; letter-spacing: 1px; margin-bottom: 8px; text-shadow: 0 3px 0 #6b4a12; }
@@ -60,6 +61,7 @@
       <li>En cada <b>puerta</b> elige el lado que más te conviene: compara las dos operaciones (por ejemplo ×2 o +3) antes de pasar.</li>
       <li>Los brutos y el jefe brillan y lanzan bolas de energía: esquívalas o destrúyelas con tus flechas. Los brutos a veces embisten en línea recta: si ves el carril rojo, apártate. El jefe también lanza rocas por el aire: las flechas no las paran, así que apártate del círculo rojo.</li>
       <li>Pausa con el botón de arriba a la izquierda, o con P o Esc.</li>
+      <li>Cada pocos niveles llega un enemigo nuevo: el hongo saltarín (nivel 2) cambia de carril a saltos, el topo hondero (nivel 4) lanza piedritas, el murciélago (nivel 6) vuela en zigzag y la gelatina (nivel 8) se divide en dos al morir.</li>
       <li>Son 10 niveles. Al superar cada uno, resuelve una operación (suma, resta, multiplicación o división) para pasar al siguiente.</li>
       <li>En cada nivel estrenas ballesta y empiezas con 1 más de daño: madera, hierro (explota), plata (atraviesa), oro (críticos) y diamante (congela), cada una con un segundo rango más fuerte.</li>
       <li>Derrota a todos los monstruos del nivel para avanzar. La tecla <b>M</b> (o el altavoz) quita o pone el sonido.</li>
@@ -125,10 +127,19 @@
     corredor: { hp: 2,  speed: 2.6, r: 0.42, dmg: 6,  color: [214, 128, 52], eye: "#fff" },
     bruto:    { hp: 14, speed: 0.75, r: 0.8, dmg: 22, color: [128, 84, 168], eye: "#ff8a8a" },
     jefe:     { hp: 90, speed: 0.55, r: 1.2, dmg: 60, color: [170, 40, 52],  eye: "#ffd400" },
+    // enemigos nuevos: aparecen desde el nivel indicado, cada uno con su habilidad
+    hongo:      { hp: 3,   speed: 1.0,  r: 0.5,  dmg: 8,  color: [226, 70, 60],   eye: "#fff", from: 2 },   // salta y cambia de carril
+    topo:       { hp: 5,   speed: 0.85, r: 0.5,  dmg: 8,  color: [122, 90, 68],   eye: "#fff", from: 4 },   // lanza piedritas
+    murcielago: { hp: 2.5, speed: 1.5,  r: 0.45, dmg: 6,  color: [106, 88, 168],  eye: "#fff", from: 6 },   // vuela en zigzag
+    gelatina:   { hp: 5,   speed: 0.85, r: 0.6,  dmg: 10, color: [85, 216, 176],  eye: "#fff", from: 8 },   // se divide en dos
   };
+  // probabilidad de que salga cada enemigo nuevo (cuando ya está desbloqueado)
+  const NEW_ODDS = [["hongo", 0.12], ["topo", 0.1], ["murcielago", 0.1], ["gelatina", 0.06]];
+  const HOP = { time: 0.5, wait: [0.3, 0.6], speed: 3.4, height: 0.8, side: 1.3 };
   // Los enemigos de más rango lanzan bolas de energía: se cargan (brillan) y salen
   // hacia donde está la heroína. Se esquivan moviéndose y se destruyen con flechas.
   const CASTERS = {
+    topo:   { every: [3.5, 5.5], charge: 0.5, speed: 6.5, dmg: 5, spread: 0, color: 0xc89a60, pebble: true },
     bruto: { every: [4.5, 7], charge: 0.7, speed: 7.5, dmg: 7, spread: 0,   color: 0xb46bff },
     jefe:  { every: [2.5, 3.5], charge: 0.8, speed: 8.5, dmg: 12, spread: 0.9, color: 0xffa020, lob: true },
   };
@@ -186,7 +197,7 @@
   // Solo se dispara mientras se mantiene ESPACIO (o el botón táctil).
   let spaceHeld = false, touchFire = null, queuedShot = false, everFired = false;
   const LANE_GAP = 0.2, LANES_HIT = 5;
-  const DIFF = { levelHp: 0.04, k: 0.55 };
+  const DIFF = { levelHp: 0.06, k: 0.68 };
   let hero, monsters, bullets, decor, gates, particles, texts;
   let kills, target, spawned, spawnTimer, gateTimer, decorTimer, time, shake, travel;
 
@@ -197,7 +208,7 @@
     spaceHeld = false; touchFire = null; queuedShot = false;
     const startDmg = carry.dmg + tierOf(level);
     hero = { x: 0, tx: 0, hp: 100, maxHp: 100, shooters: carry.shooters, rate: carry.rate, dmg: startDmg, ideal: { shooters: carry.shooters, dmg: startDmg }, cd: 0, hurt: 0, walk: 0 };
-    monsters = []; bullets = []; gates = []; particles = []; texts = []; shots = []; lobs = [];
+    monsters = []; bullets = []; gates = []; particles = []; texts = []; shots = []; lobs = []; pendingSpawns = [];
     kills = 0; spawned = 0; spawnTimer = 0.5; gateTimer = 2; decorTimer = 0; time = 0; shake = 0; travel = 0;
     target = 40 + level * 15;
     decor = [];
@@ -220,6 +231,13 @@
     const r = Math.random();
     if (L >= 2 && r < Math.min(0.18, 0.1 + L * 0.02)) type = "bruto";
     else if (r < 0.45) type = "corredor";
+    let acc = 0;
+    const r2 = Math.random();
+    for (const [t, odds] of NEW_ODDS) {
+      if (L < MONSTERS[t].from) continue;
+      acc += odds;
+      if (r2 < acc) { type = t; break; }
+    }
     if (spawned === target - 1) type = "jefe";
     const base = MONSTERS[type];
     // La vida de los monstruos sigue al poder "ideal": el que tendría quien eligió
@@ -232,15 +250,21 @@
     const idealPower = effShooters * hero.ideal.dmg;
     const hpScale = (1 + Math.min(L - 1, 4) * DIFF.levelHp) * (1 + (idealPower - 1) * DIFF.k);
     const hp = Math.ceil(base.hp * hpScale);
-    monsters.push({
-      type, x: rand(-ROAD_W + 0.6, ROAD_W - 0.6), z: FAR_Z - rand(0, 6),
-      hp, maxHp: hp, speed: base.speed * rand(0.9, 1.15), r: base.r, dmg: base.dmg,
-      color: base.color, eye: base.eye, phase: Math.random() * 6, flash: 0, frozen: 0,
-      castIn: CASTERS[type] ? rand(1.5, CASTERS[type].every[1]) : 0, charging: 0,
-      dashIn: type === "bruto" ? rand(0.3, 2.5) : 0, windup: 0, dash: false, lane: {},
-    });
+    monsters.push(newMonster(type, hp, rand(-ROAD_W + 0.6, ROAD_W - 0.6), FAR_Z - rand(0, 6)));
     spawned++;
   }
+  function newMonster(type, hp, x, z, mini = false) {
+    const base = MONSTERS[type];
+    return {
+      type, x, z, hp, maxHp: hp, speed: base.speed * rand(0.9, 1.15), r: mini ? 0.36 : base.r, dmg: mini ? 5 : base.dmg,
+      color: base.color, eye: base.eye, phase: Math.random() * 6, flash: 0, frozen: 0, mini,
+      castIn: CASTERS[type] ? rand(1.5, CASTERS[type].every[1]) : 0, charging: 0,
+      dashIn: type === "bruto" ? rand(0.3, 2.5) : 0, windup: 0, dash: false, lane: {},
+      hopT: 0, hopWait: rand(0.2, 0.8), hopVx: 0, hopY: 0,
+    };
+  }
+  // las gelatinas pequeñas nacen al final del paso de actualización
+  let pendingSpawns = [];
 
   function spawnGate() {
     // se alternan puertas de Ballestas y de Daño para que cada nivel tenga de las dos
@@ -385,6 +409,15 @@
         } else if (type === "bruto") {      // gruñido grave y golpe
           tone({ type: "sawtooth", freq: 140, freqEnd: 55, dur: 0.35, vol: 0.09, filter: 500 });
           noise({ dur: 0.25, vol: 0.12, freq: 220, type: "lowpass" });
+        } else if (type === "hongo") {      // "boing" que cae
+          tone({ type: "sine", freq: 700, freqEnd: 200, dur: 0.18, vol: 0.06 });
+        } else if (type === "topo") {       // golpecito de tierra
+          tone({ type: "triangle", freq: 400, freqEnd: 150, dur: 0.12, vol: 0.06 });
+          noise({ dur: 0.12, vol: 0.06, freq: 500, type: "lowpass" });
+        } else if (type === "murcielago") { // chillido muy agudo
+          tone({ type: "square", freq: 2200, freqEnd: 1400, dur: 0.08, vol: 0.03, filter: 4000 });
+        } else if (type === "gelatina") {   // "blop" blandito
+          tone({ type: "sine", freq: 260, freqEnd: 520, dur: 0.12, vol: 0.07 });
         } else {                            // jefe: explosión grande
           tone({ type: "sawtooth", freq: 110, freqEnd: 30, dur: 0.9, vol: 0.12, filter: 400 });
           noise({ dur: 0.9, vol: 0.25, freq: 900, freqEnd: 80, type: "lowpass" });
@@ -398,6 +431,7 @@
         noise({ dur: 0.2, vol: 0.03, freq: low ? 600 : 1200, freqEnd: 3000 });
       },
       // efectos de impacto de cada rango de ballesta (suaves y limitados para no saturar)
+      split() { tone({ type: "sine", freq: 300, freqEnd: 600, dur: 0.1, vol: 0.05 }); tone({ type: "sine", freq: 300, freqEnd: 650, dur: 0.1, vol: 0.05, delay: 0.08 }); },
       growl() { tone({ type: "sawtooth", freq: 95, freqEnd: 70, dur: 0.5, vol: 0.05, filter: 500 }); },
       stomp() { noise({ dur: 0.25, vol: 0.06, freq: 220, type: "lowpass" }); tone({ freq: 70, freqEnd: 40, dur: 0.2, vol: 0.06 }); },
       lob() { tone({ type: "sine", freq: 140, freqEnd: 70, dur: 0.3, vol: 0.06 }); noise({ dur: 0.35, vol: 0.03, freq: 500, freqEnd: 1500 }); },
@@ -639,8 +673,21 @@
       } else if (m.windup > 0) {                      // se prepara: se queda quieto
         m.z -= SCROLL * 0.35 * dt;
         if ((m.windup -= dt * (m.frozen > 0 ? 0.5 : 1)) <= 0) { m.dash = true; Sound.stomp(); }
+      } else if (m.type === "hongo") {               // hongo saltarín: saltos que cambian de carril
+        m.z -= SCROLL * 0.35 * dt;
+        if (m.hopT > 0) {
+          m.hopT -= dt * slow;
+          m.z -= HOP.speed * slow * dt; m.x += m.hopVx * slow * dt;
+          m.hopY = Math.sin(Math.PI * Math.max(0, 1 - m.hopT / HOP.time)) * HOP.height;
+          if (m.hopT <= 0) { m.hopY = 0; m.hopWait = rand(HOP.wait[0], HOP.wait[1]); }
+        } else if ((m.hopWait -= dt * slow) <= 0) {
+          let dx = (Math.random() < 0.5 ? -1 : 1) * HOP.side;
+          if (Math.abs(m.x + dx) > ROAD_W - 0.6) dx = -dx;
+          m.hopT = HOP.time; m.hopVx = dx / HOP.time;
+        }
       } else {
         m.z -= (m.speed * slow + SCROLL * 0.35) * dt;
+        if (m.type === "murcielago") m.x += Math.cos(time * 4 + m.phase * 3) * 2.6 * slow * dt;   // zigzag
         // se acercan a la heroína cuando están cerca
         if (m.z < 14) m.x += Math.sign(hero.x - m.x) * Math.min(Math.abs(hero.x - m.x), dt * m.speed * slow * 0.9);
         if (m.dashIn > 0 && m.z > 5 && m.z < 12 && m.charging <= 0 && m.frozen <= 0 && (m.dashIn -= dt) <= 0) {
@@ -671,7 +718,7 @@
             for (const a of angles) {
               const tx = hero.x + a * 1.6, dx = tx - m.x, dz = -m.z, len = Math.hypot(dx, dz);
               shots.push({ x: m.x, z: m.z - m.r, vx: dx / len * cast.speed, vz: dz / len * cast.speed,
-                dmg: cast.dmg, color: cast.color, big: m.type === "jefe" });
+                dmg: cast.dmg, color: cast.color, big: m.type === "jefe", pebble: !!cast.pebble });
             }
             Sound.cast(m.type);
             m.castIn = rand(cast.every[0], cast.every[1]);
@@ -687,7 +734,7 @@
           Sound.hurt();
           addText("-" + m.dmg, hero.x, 0.4, "#ff6b6b", 1, 22);
           burst(m.x, m.z, m.color, 14);
-          m.hp = 0; kills++;
+          m.hp = 0; if (!m.mini) kills++;
         }
       } else if (m.z < 0.6) {
         if (Math.abs(m.x - hero.x) < m.r + 0.4 || m.z < -0.8) {
@@ -695,11 +742,12 @@
           Sound.hurt();
           addText("-" + m.dmg, hero.x, 0.4, "#ff6b6b", 1, 22);
           burst(m.x, m.z, m.color, 14);
-          m.hp = 0; kills++;
+          m.hp = 0; if (!m.mini) kills++;
         }
       }
     }
     monsters = monsters.filter(m => m.hp > 0);
+    if (pendingSpawns.length) { monsters.push(...pendingSpawns); pendingSpawns = []; }
 
     // Partículas y textos
     for (const p of particles) { p.x += p.vx * dt; p.z += p.vz * dt; p.h += p.vh * dt; p.vh -= 14 * dt; p.life -= dt; if (p.h < 0) { p.h = 0; p.vh *= -0.3; } }
@@ -746,7 +794,15 @@
   }
 
   function killMonster(m) {
-    kills++;
+    if (!m.mini) kills++;
+    if (m.type === "gelatina" && !m.mini) {               // la gelatina se divide en dos pequeñas
+      const hp = Math.max(1, Math.ceil(m.maxHp * 0.4));
+      for (const sd of [-1, 1]) {
+        const mini = newMonster("gelatina", hp, Math.max(-ROAD_W + 0.4, Math.min(ROAD_W - 0.4, m.x + sd * 0.55)), m.z + 0.3, true);
+        mini.flash = 0.15; pendingSpawns.push(mini);
+      }
+      Sound.split();
+    }
     Sound.death(m.type);
     if (m.frozen > 0) {                                   // se rompe en trozos de hielo
       burst(m.x, m.z, [190, 240, 255], m.type === "jefe" ? 50 : 18);
@@ -872,6 +928,12 @@
 
   // materiales y geometrías compartidos
   const mat = (color, extra) => new THREE.MeshLambertMaterial(Object.assign({ color }, extra || {}));
+  const toonRamp = (() => {
+    const t = new THREE.DataTexture(new Uint8Array([110, 190, 255]), 3, 1, THREE.LuminanceFormat);
+    t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
+    return t;
+  })();
+  const toon = (color, extra) => new THREE.MeshToonMaterial(Object.assign({ color, gradientMap: toonRamp }, extra || {}));
   const M = {
     trunk: mat(0x6b4a2e), leaf1: mat(0x2f6b3f), leaf2: mat(0x3a7d47), leaf3: mat(0x4b9154),
     rock: mat(0x8d9096), stone: mat(0xb3ad9f), stoneDark: mat(0x938d80),
@@ -882,7 +944,7 @@
     skinDark: mat(0xe0aa80), band: mat(0x3f9b5a), fletch: mat(0xd8473a),
     metal: mat(0x9aa1aa), armor: mat(0x3b3f4a), bossCape: mat(0x2a1430),
     arrow: new THREE.MeshBasicMaterial({ color: 0xffd25a }),
-    bowTier: TIERS.map(t => new THREE.MeshLambertMaterial({ color: t.bow, emissive: t.mat >= 2 ? t.bow : 0x000000, emissiveIntensity: t.mat === 4 ? 0.5 : (t.plus ? 0.35 : 0.2), transparent: t.mat === 4, opacity: t.mat === 4 ? 0.85 : 1 })),
+    bowTier: TIERS.map(t => toon(t.bow, { emissive: t.mat >= 2 ? t.bow : 0x000000, emissiveIntensity: t.mat === 4 ? 0.4 : (t.plus ? 0.3 : 0.15), transparent: t.mat === 4, opacity: t.mat === 4 ? 0.9 : 1 })),
     arrowTier: TIERS.map(t => new THREE.MeshBasicMaterial({ color: t.arrow })),
     glowParticle: new THREE.MeshBasicMaterial({ color: 0xffffff }),
     lobRock: new THREE.MeshLambertMaterial({ color: 0x7a5a44, emissive: 0xff3b2f, emissiveIntensity: 0.35 }),
@@ -903,6 +965,8 @@
     cyl: new THREE.CylinderGeometry(1, 1, 1, 10),
     cylT: new THREE.CylinderGeometry(0.8, 1, 1, 10),
     torus: new THREE.TorusGeometry(1, 0.22, 6, 18),
+    smile: new THREE.TorusGeometry(1, 0.22, 6, 14, Math.PI),
+    horn: new THREE.TorusGeometry(1, 0.28, 8, 14, Math.PI * 0.6),
     rock: new THREE.DodecahedronGeometry(1, 0),
     arrow: new THREE.CylinderGeometry(0.04, 0.04, 0.9, 5),
     particle: new THREE.BoxGeometry(0.14, 0.14, 0.14),
@@ -961,214 +1025,226 @@
   }
   function rot(m, x, y, z) { m.rotation.set(x || 0, y || 0, z || 0); return m; }
 
-  function makeHero() {
-    const g = new THREE.Group();
-    // piernas: pantalón, bota con vuelta
-    const legs = [];
-    for (const sd of [-1, 1]) {
-      const p = pivot(g, sd * 0.11, 0.62, 0);
-      part(G.cylT, M.pants, 0.085, 0.34, 0.085, 0, -0.17, 0, p);
-      part(G.cylT, M.boots, 0.09, 0.26, 0.09, 0, -0.45, 0, p);
-      detail(G.torus, M.bootCuff, 0.1, 0.1, 0.12, 0, -0.33, 0, p).rotation.x = Math.PI / 2;
-      part(G.box, M.boots, 0.15, 0.08, 0.24, 0, -0.58, -0.04, p);
-      legs.push(p);
-    }
-    // túnica con falda abierta, cinturón con hebilla y bolsa
-    part(G.cylT, M.tunic, 0.25, 0.32, 0.2, 0, 0.66, 0, g);
-    part(G.cyl, M.tunic, 0.21, 0.42, 0.17, 0, 0.96, 0, g);
-    detail(G.torus, M.belt, 0.23, 0.18, 0.06, 0, 0.8, 0, g).rotation.x = Math.PI / 2;
-    detail(G.box, M.gold, 0.08, 0.07, 0.03, 0, 0.8, -0.19, g);
-    detail(G.box, M.leather, 0.1, 0.12, 0.08, 0.2, 0.74, 0.06, g);
-    // correa cruzada del carcaj
-    rot(detail(G.box, M.leather, 0.06, 0.62, 0.42, 0, 1.0, 0, g), 0, 0, 0.6);
-    // hombreras de cuero
-    for (const sd of [-1, 1]) part(G.sphere, M.leather, 0.11, 0.08, 0.11, sd * 0.22, 1.15, 0, g);
-    // brazos estirados sujetando la ballesta
-    for (const sd of [-1, 1]) {
-      const p = rot(pivot(g, sd * 0.24, 1.12, 0), 1.3, 0, sd * 0.25);
-      part(G.cyl, M.tunic, 0.06, 0.22, 0.06, 0, -0.11, 0, p);
-      part(G.cyl, M.skin, 0.05, 0.2, 0.05, 0, -0.3, 0, p);
-      part(G.sphere, M.leather, 0.065, 0.065, 0.065, 0, -0.42, 0, p);
-    }
-    // cuello, cabeza, cara y pelo con coleta
-    part(G.cyl, M.skin, 0.06, 0.08, 0.06, 0, 1.22, 0, g);
-    part(G.sphere, M.skin, 0.19, 0.21, 0.19, 0, 1.38, 0, g);
-    for (const sd of [-1, 1]) {
-      detail(G.sphere, M.pupil, 0.028, 0.035, 0.02, sd * 0.07, 1.4, -0.175, g);
-      detail(G.sphere, M.skin, 0.03, 0.03, 0.03, sd * 0.18, 1.38, 0, g);              // orejas
-    }
-    detail(G.sphere, M.skinDark, 0.025, 0.03, 0.03, 0, 1.35, -0.19, g);              // nariz
-    part(G.sphere, M.hair, 0.205, 0.19, 0.205, 0, 1.45, 0.03, g);
-    detail(G.torus, M.band, 0.2, 0.2, 0.2, 0, 1.47, 0.01, g).rotation.x = Math.PI / 2 + 0.15;
-    let tail = 0.2;
-    for (let i = 0; i < 4; i++) part(G.sphere, M.hair, 0.09 - i * 0.012, 0.11, 0.09 - i * 0.012, 0, 1.42 - i * 0.12, tail += 0.03, g);
-    // carcaj a la espalda con flechas
-    const q = rot(pivot(g, -0.1, 1.0, 0.2), 0.15, 0, -0.35);
-    part(G.cyl, M.leather, 0.09, 0.5, 0.09, 0, 0, 0, q);
-    detail(G.torus, M.gold, 0.095, 0.095, 0.12, 0, 0.22, 0, q).rotation.x = Math.PI / 2;
-    for (const [ax, az] of [[-0.03, 0.02], [0.03, -0.02], [0, 0.04]]) {
-      detail(G.cyl, M.wood, 0.012, 0.2, 0.012, ax, 0.33, az, q);
-      detail(G.cone, M.fletch, 0.035, 0.08, 0.035, ax, 0.45, az, q);
-    }
-    // capa con broche
-    const cape = part(G.box, M.cape, 0.46, 0.8, 0.04, 0, 0.78, 0.25, g);
-    for (const sd of [-1, 1]) detail(G.sphere, M.gold, 0.04, 0.04, 0.04, sd * 0.16, 1.17, 0.14, g);
-    // ballesta apuntando al frente: culata, arco curvo, cuerda, virote y gema
-    const bowG = pivot(g, 0, 1.0, -0.42);
-    const stock = part(G.box, M.wood, 0.07, 0.08, 0.62, 0, 0, 0, bowG);
-    const limbs = [];
-    for (const sd of [-1, 1]) {
-      limbs.push(rot(part(G.box, M.wood, 0.34, 0.05, 0.06, sd * 0.16, 0.03, -0.28, bowG), 0, sd * 0.35, 0));
-      detail(G.sphere, M.gold, 0.03, 0.03, 0.03, sd * 0.31, 0.03, -0.2, bowG);
-    }
-    detail(G.box, M.string, 0.56, 0.015, 0.015, 0, 0.03, -0.14, bowG);
-    detail(G.cyl, M.wood, 0.015, 0.4, 0.015, 0, 0.07, -0.2, bowG).rotation.x = Math.PI / 2;
-    const gem = detail(G.sphere, M.wood, 0.05, 0.05, 0.05, 0, 0.09, -0.3, bowG);
-    g.userData = { legL: legs[0], legR: legs[1], cape, bowParts: [stock, ...limbs], gem };
-    return g;
-  }
-  const heroMesh = makeHero();
-  scene.add(heroMesh);
 
-  // Cada tipo de monstruo tiene su propio cuerpo; además, cada uno sale con
-  // pequeñas diferencias (tamaño, tono, armas y adornos) para que no parezcan iguales.
+  // Monstruos en estilo caricatura: cuerpos redondos de una pieza, ojos grandes con
+  // brillo, contorno oscuro y sombreado "plano" en tres tonos (MeshToonMaterial).
+  // Cada uno sale con pequeñas diferencias de tamaño, tono y adornos.
+  const T = {
+    outline: new THREE.MeshBasicMaterial({ color: 0x24161e, side: THREE.BackSide }),
+    white: toon(0xffffff), pupil: new THREE.MeshBasicMaterial({ color: 0x1b1420 }),
+    shine: new THREE.MeshBasicMaterial({ color: 0xffffff }), mouth: toon(0x5a1a24), tongue: toon(0xff7a8a),
+    tooth: toon(0xfff8e8), pink: toon(0xffa0b4), wood: toon(0x8a5a30), acorn: toon(0x7a4a22), leaf: toon(0x5cc05a),
+    gold: toon(0xffc83a), gem: new THREE.MeshBasicMaterial({ color: 0xff4fd8 }), horn: toon(0xf3e6c8),
+    scarf: toon(0xe8443a), cape: toon(0x5a2a7a), plate: toon(0x46465a), glowEye: new THREE.MeshBasicMaterial({ color: 0xffe14a }),
+    orb: new THREE.MeshBasicMaterial({ color: 0xffa020 }),
+    stemCream: toon(0xfff0d8), dirt: toon(0x8a6a4a), lamp: new THREE.MeshBasicMaterial({ color: 0xfff6a0 }),
+    stone: toon(0x9a9aa0), wing: toon(0x4a3a7a), iris: new THREE.MeshBasicMaterial({ color: 0x2f8a6a }),
+    hSkin: toon(0xffd6b0), hHair: toon(0xf2a03a), hHairDark: toon(0xd07a20), hTunic: toon(0x3a7ad8), hTunicDark: toon(0x2a5aa8),
+    hCape: toon(0xd83a4a), hBoots: toon(0x6a4028), hLegs: toon(0x3a2e3a), hBelt: toon(0x7a4a26), hBand: toon(0x4cc86a),
+  };
   const MON_MATS = {};
   function monMats(type) {
     if (MON_MATS[type]) return MON_MATS[type];
     const c = MONSTERS[type].color;
     const rgb = k => new THREE.Color(`rgb(${c.map(v => Math.min(255, (v * k) | 0)).join(",")})`);
-    MON_MATS[type] = {
-      dark: mat(rgb(0.6)), light: mat(rgb(1.3)),
-      eye: new THREE.MeshBasicMaterial({ color: new THREE.Color(MONSTERS[type].eye) }),
-    };
+    MON_MATS[type] = { dark: toon(rgb(0.7)), light: toon(rgb(1.45)) };
     for (const v of Object.values(MON_MATS[type])) SHARED_MATS.add(v);   // se reutilizan
     return MON_MATS[type];
   }
   function monsterBody(m) {
-    const c = m.color, k = rand(0.85, 1.12);
-    return mat(new THREE.Color(`rgb(${c.map(v => Math.min(255, (v * k) | 0)).join(",")})`));
+    const c = m.color, k = rand(0.88, 1.12);
+    return toon(new THREE.Color(`rgb(${c.map(v => Math.min(255, (v * k) | 0)).join(",")})`));
   }
-  function addLimbs(g, o) {   // piernas y brazos genéricos
+  // pieza con contorno oscuro (una copia un poco más grande, vista por dentro)
+  function blob(geo, material, sx, sy, sz, x, y, z, parent, line = 0.05) {
+    const m = part(geo, material, sx, sy, sz, x, y, z, parent);
+    const o = new THREE.Mesh(geo, T.outline);
+    o.scale.set(1 + line / sx, 1 + line / sy, 1 + line / sz);
+    m.add(o);
+    return m;
+  }
+  // ojo grande con pupila y brillo; look = hacia dónde mira la pupila
+  function eye(g, x, y, z, s, white = T.white, pupilS = 0.55) {
+    blob(G.sphere, white, s, s * 1.1, s * 0.7, x, y, z, g, 0.03);
+    detail(G.sphere, T.pupil, s * pupilS, s * pupilS * 1.15, s * 0.3, x + s * 0.05, y - s * 0.05, z + s * 0.5, g);
+    detail(G.sphere, T.shine, s * 0.18, s * 0.18, s * 0.1, x + s * 0.25, y + s * 0.25, z + s * 0.62, g);
+  }
+  function brow(g, x, y, z, w, tilt) { rot(detail(G.box, T.pupil, w, 0.05, 0.06, x, y, z, g), 0, 0, tilt); }
+  function smile(g, y, z, w, open) {
+    const s = new THREE.Mesh(G.smile, T.mouth); s.scale.set(w, w, w * 0.8); s.position.set(0, y, z); s.rotation.z = Math.PI; g.add(s);
+    if (open) detail(G.sphere, T.tongue, w * 0.5, w * 0.25, w * 0.15, 0, y - w * 0.6, z, g);
+    return s;
+  }
+  function stubbyLimbs(g, o) {
     const L = {};
     for (const sd of [-1, 1]) {
       const leg = pivot(g, sd * o.hipX, o.hipY, 0);
-      part(G.cylT, o.legMat, o.legR, o.hipY * 0.6, o.legR, 0, -o.hipY * 0.3, 0, leg);
-      part(G.cylT, o.legMat, o.legR * 0.8, o.hipY * 0.45, o.legR * 0.8, 0, -o.hipY * 0.72, 0.02, leg);
-      part(G.box, o.footMat, o.legR * 2.2, 0.08, o.legR * 3, 0, -o.hipY + 0.04, 0.06, leg);
+      blob(G.sphere, o.legMat, o.foot[0], o.foot[1], o.foot[2], 0, -o.hipY + o.foot[1], o.foot[2] * 0.3, leg, 0.035);
       const arm = pivot(g, sd * o.shX, o.shY, 0);
-      arm.rotation.z = sd * 0.12;
-      part(G.cylT, o.armMat, o.armR, o.armLen, o.armR, 0, -o.armLen / 2, 0, arm);
-      const hand = part(G.sphere, o.handMat || o.armMat, o.armR * 1.4, o.armR * 1.4, o.armR * 1.4, 0, -o.armLen, 0.02, arm);
-      L[sd < 0 ? "legL" : "legR"] = leg; L[sd < 0 ? "armL" : "armR"] = arm;
-      L[sd < 0 ? "handL" : "handR"] = hand;
+      arm.rotation.z = sd * 0.35;
+      blob(G.sphere, o.armMat, o.arm[0], o.arm[1], o.arm[0], 0, -o.arm[1] * 0.7, 0, arm, 0.035);
+      const hand = blob(G.sphere, o.handMat || o.armMat, o.hand, o.hand, o.hand, 0, -o.arm[1] * 1.45, 0.03, arm, 0.035);
+      L[sd < 0 ? "legL" : "legR"] = leg; L[sd < 0 ? "armL" : "armR"] = arm; L[sd < 0 ? "handL" : "handR"] = hand;
     }
     return L;
   }
-  function eyes(g, mm, x, y, z, s) {
-    for (const sd of [-1, 1]) {
-      detail(G.sphere, M.eyeWhite, s, s, s * 0.6, sd * x, y, z, g);
-      detail(G.sphere, M.pupil, s * 0.5, s * 0.55, s * 0.3, sd * x, y, z + s * 0.5, g);
-    }
-  }
 
   const MONSTER_BUILDERS = {
-    // trasgo: cabezón, orejas largas, nariz ganchuda y un garrote o una lanza
+    // trasgo: frijolito verde con orejas puntiagudas y sonrisa con un diente
     trasgo(g, m, body, mm) {
-      const L = addLimbs(g, { hipX: 0.15, hipY: 0.45, legR: 0.07, legMat: mm.dark, footMat: mm.dark,
-        shX: 0.34, shY: 1.0, armR: 0.06, armLen: 0.42, armMat: body });
-      const torso = rot(part(G.sphere, body, 0.33, 0.38, 0.28, 0, 0.8, 0, g), 0.2, 0, 0);
-      detail(G.sphere, mm.light, 0.24, 0.26, 0.12, 0, 0.76, 0.17, g);                       // barriga
-      part(G.box, M.leather, 0.4, 0.22, 0.05, 0, 0.5, 0.22, g);                              // taparrabos
-      part(G.torus, M.leather, 0.3, 0.26, 0.2, 0, 0.6, 0, g).rotation.x = Math.PI / 2;
-      part(G.sphere, body, 0.32, 0.3, 0.3, 0, 1.28, 0.08, g);                                // cabeza
-      for (const sd of [-1, 1]) rot(part(G.cone, body, 0.09, 0.42, 0.05, sd * 0.38, 1.36, 0.04, g), 0, 0, -sd * 1.25);
-      rot(detail(G.cone, mm.dark, 0.06, 0.18, 0.06, 0, 1.25, 0.43, g), Math.PI / 2 + 0.4, 0, 0); // nariz
-      eyes(g, mm, 0.13, 1.36, 0.33, 0.085);
-      for (const sd of [-1, 1]) rot(detail(G.cone, M.eyeWhite, 0.025, 0.07, 0.025, sd * 0.08, 1.15, 0.33, g), 0, 0, Math.PI);
-      if (Math.random() < 0.35) part(G.sphere, M.metal, 0.34, 0.18, 0.33, 0, 1.45, 0.06, g);  // casco
-      const w = pivot(L.handR, 0, 0, 0);
-      if (Math.random() < 0.6) {                                                             // garrote
-        rot(part(G.cylT, M.wood, 0.05, 0.6, 0.05, 0, 0, 0.28, w), Math.PI / 2 + 0.3, 0, 0);
-        part(G.sphere, M.wood, 0.11, 0.11, 0.11, 0, 0.1, 0.58, w);
-      } else {                                                                               // lanza
-        rot(part(G.cyl, M.wood, 0.025, 1.1, 0.025, 0, 0.15, 0.25, w), Math.PI / 2 + 0.6, 0, 0);
-        rot(detail(G.cone, M.metal, 0.05, 0.16, 0.05, 0, 0.47, 0.72, w), Math.PI / 2 - 0.97, 0, 0);
+      const L = stubbyLimbs(g, { hipX: 0.17, hipY: 0.3, foot: [0.13, 0.08, 0.18], legMat: mm.dark,
+        shX: 0.42, shY: 0.78, arm: [0.08, 0.14], hand: 0.09, armMat: body });
+      const torso = blob(G.sphere, body, 0.46, 0.52, 0.42, 0, 0.78, 0, g);
+      detail(G.sphere, mm.light, 0.3, 0.3, 0.1, 0, 0.62, 0.36, g);                              // barriga
+      for (const sd of [-1, 1]) {
+        rot(blob(G.cone, body, 0.12, 0.36, 0.06, sd * 0.47, 1.0, 0, g, 0.03), 0, 0, -sd * 1.2);
+        rot(detail(G.cone, T.pink, 0.06, 0.22, 0.03, sd * 0.47, 1.0, 0.03, g), 0, 0, -sd * 1.2);
+        eye(g, sd * 0.15, 0.95, 0.34, 0.13);
+      }
+      smile(g, 0.76, 0.4, 0.12, Math.random() < 0.5);
+      detail(G.box, T.tooth, 0.05, 0.05, 0.03, 0.04, 0.7, 0.42, g);
+      const r = Math.random();
+      if (r < 0.35) {                                                                          // gorrito de bellota
+        blob(G.sphere, T.acorn, 0.3, 0.14, 0.3, 0, 1.24, 0, g, 0.03);
+        detail(G.cyl, T.acorn, 0.025, 0.1, 0.025, 0, 1.4, 0, g);
+      } else if (r < 0.65) rot(detail(G.sphere, T.leaf, 0.08, 0.02, 0.18, 0.05, 1.32, 0, g), 0.2, 0.6, 0.4);   // hojita
+      if (Math.random() < 0.4) {                                                               // palito
+        const w = pivot(L.handR, 0, 0, 0);
+        rot(blob(G.cylT, T.wood, 0.05, 0.42, 0.05, 0, 0.12, 0.12, w, 0.025), 0.9, 0, 0);
       }
       return { ...L, torso };
     },
-    // corredor: flaco, inclinado hacia delante, hocico largo, cola y cresta de púas
+    // corredor: zorrito naranja de orejas grandes, hocico blanco y cola esponjosa
     corredor(g, m, body, mm) {
-      const L = addLimbs(g, { hipX: 0.13, hipY: 0.55, legR: 0.06, legMat: body, footMat: mm.dark,
-        shX: 0.24, shY: 0.95, armR: 0.045, armLen: 0.32, armMat: body, handMat: mm.dark });
-      const torso = rot(part(G.sphere, body, 0.24, 0.36, 0.22, 0, 0.88, 0.08, g), 0.55, 0, 0);
-      for (let i = 0; i < 3; i++) detail(G.box, mm.dark, 0.4, 0.05, 0.3, 0, 0.75 + i * 0.13, 0.02 + i * 0.07, g).rotation.x = 0.55;
-      for (let i = 0; i < 4; i++) rot(detail(G.cone, mm.dark, 0.05, 0.16, 0.05, 0, 1.0 + i * 0.1 - 0.15, -0.14 + i * 0.07 - 0.05, g), -0.5, 0, 0);
-      // cola
-      for (let i = 0; i < 5; i++) part(G.sphere, i % 2 ? mm.dark : body, 0.07 - i * 0.01, 0.07 - i * 0.01, 0.1, 0, 0.62 - i * 0.04 + i * i * 0.012, -0.2 - i * 0.13, g);
-      // cabeza con hocico
-      part(G.sphere, body, 0.2, 0.19, 0.22, 0, 1.18, 0.28, g);
-      part(G.sphere, mm.light, 0.11, 0.09, 0.18, 0, 1.12, 0.48, g);
-      detail(G.sphere, M.pupil, 0.04, 0.03, 0.03, 0, 1.15, 0.64, g);
-      for (const sd of [-1, 1]) rot(part(G.cone, body, 0.06, 0.24, 0.04, sd * 0.11, 1.38, 0.22, g), -0.3, 0, -sd * 0.25);
-      eyes(g, mm, 0.1, 1.24, 0.42, 0.06);
-      if (Math.random() < 0.5) detail(G.torus, M.band, 0.2, 0.2, 0.2, 0, 1.25, 0.26, g).rotation.x = Math.PI / 2 + 0.2;   // cinta
+      const L = stubbyLimbs(g, { hipX: 0.13, hipY: 0.38, foot: [0.08, 0.1, 0.14], legMat: mm.dark,
+        shX: 0.3, shY: 0.78, arm: [0.06, 0.12], hand: 0.065, armMat: body });
+      const torso = blob(G.sphere, body, 0.32, 0.36, 0.3, 0, 0.7, 0, g);
+      detail(G.sphere, T.white, 0.2, 0.22, 0.08, 0, 0.66, 0.25, g);
+      blob(G.sphere, body, 0.33, 0.3, 0.3, 0, 1.12, 0.05, g);                                  // cabeza
+      blob(G.sphere, T.white, 0.16, 0.11, 0.15, 0, 1.03, 0.3, g, 0.03);                        // hocico
+      detail(G.sphere, T.pupil, 0.05, 0.04, 0.04, 0, 1.08, 0.45, g);                          // nariz
+      for (const sd of [-1, 1]) {
+        rot(blob(G.cone, body, 0.11, 0.3, 0.06, sd * 0.18, 1.44, 0, g, 0.03), 0, 0, -sd * 0.25);
+        rot(detail(G.cone, mm.dark, 0.06, 0.18, 0.03, sd * 0.18, 1.42, 0.03, g), 0, 0, -sd * 0.25);
+        eye(g, sd * 0.13, 1.18, 0.27, 0.09);
+      }
+      const tail = rot(blob(G.sphere, body, 0.15, 0.15, 0.3, 0, 0.62, -0.42, g, 0.035), -0.7, 0, 0);
+      detail(G.sphere, T.white, 0.11, 0.11, 0.12, 0, 0, -0.85, tail);
+      if (Math.random() < 0.5) detail(G.torus, T.scarf, 0.24, 0.22, 0.25, 0, 0.92, 0.02, g).rotation.x = Math.PI / 2;   // bufanda
       return { ...L, torso };
     },
-    // bruto: espalda ancha, barrigón, colmillos, hombreras con pinchos y puños enormes
+    // bruto: grandullón de un solo ojo, cejas enfadadas, cuernitos y colmillos
     bruto(g, m, body, mm) {
-      const L = addLimbs(g, { hipX: 0.24, hipY: 0.48, legR: 0.13, legMat: mm.dark, footMat: M.leather,
-        shX: 0.55, shY: 1.18, armR: 0.12, armLen: 0.62, armMat: body, handMat: mm.dark });
-      L.handL.scale.multiplyScalar(1.5); L.handR.scale.multiplyScalar(1.5);
-      const torso = part(G.sphere, body, 0.55, 0.45, 0.42, 0, 1.02, 0, g);
-      part(G.sphere, mm.light, 0.42, 0.35, 0.32, 0, 0.82, 0.14, g);                           // barriga
-      part(G.torus, M.leather, 0.46, 0.42, 0.3, 0, 0.66, 0.02, g).rotation.x = Math.PI / 2;
-      detail(G.box, M.gold, 0.14, 0.12, 0.05, 0, 0.66, 0.42, g);
-      part(G.box, M.leather, 0.5, 0.28, 0.06, 0, 0.5, 0.32, g);
-      for (const sd of [-1, 1]) {
-        part(G.sphere, M.metal, 0.24, 0.16, 0.24, sd * 0.5, 1.32, 0, g);                      // hombreras
-        for (const dz of [-0.08, 0.08]) rot(detail(G.cone, M.horn, 0.05, 0.16, 0.05, sd * 0.55, 1.48, dz, g), 0, 0, -sd * 0.4);
-      }
-      part(G.sphere, body, 0.24, 0.22, 0.24, 0, 1.42, 0.2, g);                                 // cabeza hundida
-      detail(G.box, mm.dark, 0.36, 0.07, 0.12, 0, 1.5, 0.36, g);                              // ceja
-      part(G.sphere, body, 0.2, 0.1, 0.14, 0, 1.3, 0.3, g);                                   // mandíbula
-      for (const sd of [-1, 1]) detail(G.cone, M.horn, 0.04, 0.14, 0.04, sd * 0.1, 1.4, 0.4, g);
-      for (const sd of [-1, 1]) detail(G.sphere, mm.eye, 0.045, 0.04, 0.03, sd * 0.09, 1.45, 0.42, g);
-      if (Math.random() < 0.5) for (const sd of [-1, 1]) detail(G.cone, M.horn, 0.04, 0.12, 0.04, sd * 0.12, 1.66, 0.18, g);
+      const L = stubbyLimbs(g, { hipX: 0.28, hipY: 0.32, foot: [0.18, 0.11, 0.24], legMat: mm.dark,
+        shX: 0.62, shY: 1.0, arm: [0.12, 0.22], hand: 0.19, armMat: body, handMat: mm.dark });
+      const torso = blob(G.sphere, body, 0.62, 0.62, 0.55, 0, 0.92, 0, g);
+      detail(G.sphere, mm.light, 0.4, 0.34, 0.1, 0, 0.72, 0.49, g);                             // barriga
+      for (const [sx, sy] of [[-0.4, 1.2], [0.45, 0.7], [-0.3, 0.5]]) detail(G.sphere, mm.dark, 0.08, 0.08, 0.04, sx, sy, 0.48 + (sy < 0.6 ? 0.03 : -0.08), g);
+      eye(g, 0, 1.12, 0.48, 0.2, T.white, 0.5);
+      brow(g, 0, 1.36, 0.52, 0.38, 0);
+      const horns = Math.random() < 0.5 ? [-1, 1] : [0];
+      for (const sd of horns) rot(blob(G.cone, T.horn, 0.09, 0.22, 0.09, sd * 0.28, 1.56, 0, g, 0.03), 0, 0, -sd * 0.35);
+      detail(G.sphere, T.mouth, 0.24, 0.07, 0.05, 0, 0.8, 0.54, g);
+      for (const sd of [-1, 1]) detail(G.cone, T.tooth, 0.045, 0.12, 0.045, sd * 0.14, 0.86, 0.56, g);
+      if (Math.random() < 0.5) detail(G.box, T.wood, 0.1, 0.3, 0.04, -0.3, 1.0, 0.49, g).rotation.z = 0.5;   // tirita
       return { ...L, torso };
     },
-    // jefe: armadura, corona, cuernos curvos, ojos que brillan, capa y un hacha
+    // jefe: gran rey del bosque con corona, cuernos curvos, capa y un báculo con orbe
     jefe(g, m, body, mm) {
-      const L = addLimbs(g, { hipX: 0.24, hipY: 0.55, legR: 0.12, legMat: M.armor, footMat: M.armor,
-        shX: 0.52, shY: 1.25, armR: 0.11, armLen: 0.6, armMat: body, handMat: M.armor });
-      const torso = part(G.sphere, body, 0.48, 0.5, 0.38, 0, 1.08, 0, g);
-      part(G.sphere, M.armor, 0.46, 0.38, 0.3, 0, 1.12, 0.12, g);                               // peto
-      detail(G.sphere, mm.eye, 0.08, 0.08, 0.04, 0, 1.18, 0.42, g);                            // gema del peto
-      part(G.torus, M.gold, 0.4, 0.32, 0.14, 0, 0.74, 0, g).rotation.x = Math.PI / 2;
+      const L = stubbyLimbs(g, { hipX: 0.32, hipY: 0.34, foot: [0.2, 0.12, 0.26], legMat: T.plate,
+        shX: 0.7, shY: 1.15, arm: [0.13, 0.24], hand: 0.18, armMat: body, handMat: T.plate });
+      blob(G.sphere, T.cape, 0.75, 0.82, 0.18, 0, 1.0, -0.42, g);                              // capa
+      const torso = blob(G.sphere, body, 0.7, 0.74, 0.6, 0, 1.08, 0, g);
+      blob(G.sphere, T.plate, 0.4, 0.24, 0.1, 0, 0.58, 0.5, g, 0.03);                        // peto
+      detail(G.sphere, T.gem, 0.07, 0.07, 0.05, 0, 0.6, 0.6, g);
       for (const sd of [-1, 1]) {
-        part(G.sphere, M.gold, 0.26, 0.16, 0.26, sd * 0.5, 1.42, 0, g);                         // hombreras
-        rot(part(G.cone, M.armor, 0.06, 0.22, 0.06, sd * 0.6, 1.6, 0, g), 0, 0, -sd * 0.5);
+        eye(g, sd * 0.22, 1.32, 0.52, 0.15, T.glowEye, 0.4);
+        brow(g, sd * 0.22, 1.5, 0.6, 0.26, sd * 0.35);
+        // cuerno curvo: un trozo de anillo
+        const h = new THREE.Mesh(G.horn, T.horn);
+        h.scale.set(sd < 0 ? 0.42 : -0.42, 0.42, 0.42); h.position.set(sd * 0.62, 1.62, 0.05);
+        h.castShadow = true; g.add(h);
+        for (const dy of [0.05, -0.1]) detail(G.cone, T.tooth, 0.035, 0.1, 0.035, sd * (0.1 + dy * 0.4), 1.0, 0.6, g).rotation.z = Math.PI;
       }
-      const cape = part(G.box, M.bossCape, 0.9, 1.1, 0.05, 0, 0.9, -0.36, g); cape.rotation.x = -0.12;
-      part(G.sphere, body, 0.26, 0.26, 0.26, 0, 1.62, 0.08, g);                                // cabeza
-      part(G.sphere, body, 0.18, 0.12, 0.14, 0, 1.5, 0.22, g);                                 // mandíbula
-      for (const sd of [-1, 1]) {
-        detail(G.sphere, mm.eye, 0.06, 0.04, 0.03, sd * 0.1, 1.67, 0.31, g);
-        detail(G.cone, M.horn, 0.035, 0.12, 0.035, sd * 0.09, 1.52, 0.3, g);                   // colmillos
-        // cuernos curvos de tres piezas
-        let x = sd * 0.2, y = 1.78, ang = -sd * 0.7;
-        for (let i = 0; i < 3; i++) {
-          rot(part(G.cone, M.horn, 0.08 - i * 0.02, 0.24, 0.08 - i * 0.02, x, y, 0.02, g), 0, 0, ang);
-          x += sd * 0.14; y += 0.1 + i * 0.03; ang += sd * 0.6;
-        }
-      }
-      // corona
-      part(G.cylT, M.gold, 0.2, 0.08, 0.2, 0, 1.84, 0.06, g);
-      for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; detail(G.cone, M.gold, 0.035, 0.1, 0.035, Math.sin(a) * 0.17, 1.93, 0.06 + Math.cos(a) * 0.17, g); }
-      // hacha en la mano derecha
-      const w = pivot(L.handR, 0, 0, 0);
-      rot(part(G.cyl, M.wood, 0.03, 1.2, 0.03, 0, 0.3, 0.1, w), 0.3, 0, 0);
-      rot(part(G.box, M.metal, 0.05, 0.36, 0.32, 0, 0.82, 0.27, w), 0.3, 0, 0);
+      smile(g, 1.04, 0.6, 0.2, false).rotation.z = 0;                                           // boca de enfado
+      blob(G.cylT, T.gold, 0.3, 0.16, 0.3, 0, 1.86, 0, g, 0.03);                                // corona
+      for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; detail(G.sphere, T.gold, 0.06, 0.06, 0.06, Math.sin(a) * 0.26, 2.0, Math.cos(a) * 0.26, g); }
+      detail(G.sphere, T.gem, 0.06, 0.06, 0.04, 0, 1.88, 0.3, g);
+      const w = pivot(L.handR, 0, 0, 0);                                                        // báculo
+      blob(G.cyl, T.wood, 0.04, 1.4, 0.04, 0, 0.3, 0.05, w, 0.025);
+      detail(G.sphere, T.orb, 0.14, 0.14, 0.14, 0, 1.05, 0.05, w);
       return { ...L, torso };
+    },
+    // hongo saltarín: sombrero rojo con lunares y carita en el tallo
+    hongo(g, m, body, mm) {
+      const stem = T.stemCream, feet = [];
+      for (const sd of [-1, 1]) {
+        const leg = pivot(g, sd * 0.16, 0.16, 0.05);
+        blob(G.sphere, T.wood, 0.12, 0.08, 0.16, 0, -0.08, 0, leg, 0.03);
+        feet.push(leg);
+      }
+      blob(G.cylT, stem, 0.34, 0.62, 0.34, 0, 0.42, 0, g);
+      for (const sd of [-1, 1]) {
+        eye(g, sd * 0.13, 0.55, 0.3, 0.1);
+        detail(G.sphere, T.pink, 0.06, 0.04, 0.02, sd * 0.24, 0.42, 0.29, g);
+      }
+      smile(g, 0.38, 0.33, 0.08, true);
+      const torso = blob(G.sphere, body, 0.62, 0.36, 0.62, 0, 0.86, 0, g);
+      for (const [x, y, z, sz] of [[0, 1.17, 0.1, 0.1], [-0.32, 1.0, 0.38, 0.08], [0.35, 1.02, 0.32, 0.09], [0.48, 0.92, -0.1, 0.07], [-0.45, 0.96, 0.05, 0.08], [0.12, 1.08, 0.42, 0.06]])
+        detail(G.sphere, T.white, sz, sz * 0.6, sz, x, y, z, g);
+      return { legL: feet[0], legR: feet[1], torso };
+    },
+    // topo hondero: casco de minero y honda en la mano
+    topo(g, m, body, mm) {
+      blob(G.sphere, T.dirt, 0.6, 0.14, 0.6, 0, 0.05, 0, g);                                   // montículo
+      const torso = blob(G.sphere, body, 0.42, 0.5, 0.4, 0, 0.55, 0, g);
+      detail(G.sphere, mm.light, 0.28, 0.3, 0.1, 0, 0.45, 0.33, g);
+      blob(G.sphere, T.pink, 0.11, 0.09, 0.1, 0, 0.72, 0.42, g, 0.03);
+      for (const sd of [-1, 1]) eye(g, sd * 0.14, 0.86, 0.33, 0.07);
+      smile(g, 0.6, 0.4, 0.07, false);
+      detail(G.box, T.tooth, 0.07, 0.06, 0.02, 0, 0.56, 0.42, g);
+      blob(G.sphere, T.gold, 0.4, 0.2, 0.4, 0, 1.0, 0, g, 0.03);                               // casco
+      blob(G.cyl, T.white, 0.07, 0.05, 0.07, 0, 1.08, 0.36, g, 0.02).rotation.x = Math.PI / 2;
+      detail(G.sphere, T.lamp, 0.05, 0.05, 0.03, 0, 1.08, 0.4, g);
+      const armR = pivot(g, 0.38, 0.62, 0.1); armR.rotation.z = -0.9;
+      blob(G.sphere, body, 0.08, 0.16, 0.08, 0, 0.12, 0, armR, 0.03);
+      const y = pivot(armR, 0, 0.32, 0);
+      blob(G.cyl, T.wood, 0.03, 0.2, 0.03, 0, 0, 0, y, 0.02);
+      for (const sd of [-1, 1]) rot(blob(G.cyl, T.wood, 0.025, 0.16, 0.025, sd * 0.06, 0.15, 0, y, 0.02), 0, 0, -sd * 0.5);
+      blob(G.sphere, T.stone, 0.07, 0.07, 0.07, 0, 0.3, 0.05, y, 0.02);
+      const armL = pivot(g, -0.38, 0.62, 0.1); armL.rotation.z = 0.5;
+      blob(G.sphere, body, 0.08, 0.16, 0.08, 0, -0.1, 0, armL, 0.03);
+      return { armL, torso, sling: armR };
+    },
+    // murciélago: vuela; las alas se agitan
+    murcielago(g, m, body, mm) {
+      const fly = pivot(g, 0, 0, 0);
+      const torso = blob(G.sphere, body, 0.36, 0.36, 0.32, 0, 0.95, 0, fly);
+      detail(G.sphere, mm.light, 0.22, 0.2, 0.08, 0, 0.86, 0.26, fly);
+      const wings = [];
+      for (const sd of [-1, 1]) {
+        rot(blob(G.cone, body, 0.1, 0.28, 0.06, sd * 0.2, 1.32, 0, fly, 0.03), 0, 0, -sd * 0.3);
+        rot(detail(G.cone, T.pink, 0.05, 0.16, 0.03, sd * 0.2, 1.3, 0.03, fly), 0, 0, -sd * 0.3);
+        eye(fly, sd * 0.13, 1.02, 0.25, 0.1);
+        const w = pivot(fly, sd * 0.3, 0.98, -0.05);
+        for (let i = 0; i < 3; i++) rot(blob(G.sphere, T.wing, 0.24, 0.16, 0.02, sd * (0.2 + i * 0.22), -0.04 * i, 0, w, 0.025), 0, 0, sd * (0.15 - i * 0.25));
+        detail(G.cone, T.tooth, 0.03, 0.08, 0.03, sd * 0.06, 0.82, 0.3, fly).rotation.z = Math.PI;
+        wings.push(w);
+      }
+      smile(fly, 0.88, 0.3, 0.08, false);
+      return { torso, wings, fly };
+    },
+    // gelatina: blandita y transparente; al morir se divide en dos
+    gelatina(g, m, body, mm) {
+      body.transparent = true; body.opacity = 0.82;
+      const wob = pivot(g, 0, 0, 0);
+      const torso = blob(G.sphere, body, 0.5, 0.42, 0.45, 0, 0.42, 0, wob);
+      blob(G.sphere, body, 0.32, 0.3, 0.3, 0, 0.78, 0, wob);
+      detail(G.sphere, mm.dark, 0.14, 0.14, 0.14, 0.08, 0.4, -0.05, wob);
+      for (const sd of [-1, 1]) eye(wob, sd * 0.14, 0.72, 0.26, 0.1);
+      smile(wob, 0.55, 0.38, 0.09, true);
+      detail(G.sphere, T.shine, 0.08, 0.12, 0.03, -0.28, 0.6, 0.36, wob);
+      return { torso, wob };
     },
   };
 
@@ -1180,6 +1256,73 @@
     g.userData = { ...parts, body };
     return g;
   }
+
+
+  // Heroína en estilo caricatura: cabeza grande, coleta, capa y carcaj.
+  // Se construye mirando a +z y se gira para que mire al camino (-z).
+  function makeHero() {
+    const g = new THREE.Group(), f = new THREE.Group(); f.rotation.y = Math.PI; g.add(f);
+    const legs = [];
+    for (const sd of [-1, 1]) {
+      const p = pivot(f, sd * 0.1, 0.34, 0);
+      blob(G.cyl, T.hLegs, 0.07, 0.22, 0.07, 0, -0.1, 0, p, 0.025);
+      blob(G.sphere, T.hBoots, 0.11, 0.1, 0.15, 0, -0.26, 0.03, p, 0.03);
+      blob(G.cyl, T.hBoots, 0.085, 0.1, 0.085, 0, -0.16, 0, p, 0.02);
+      legs.push(p);
+    }
+    const capeP = pivot(f, 0, 0.9, -0.2);
+    const cape = blob(G.sphere, T.hCape, 0.25, 0.36, 0.07, 0, -0.3, 0, capeP, 0.03);
+    blob(G.cylT, T.hTunic, 0.27, 0.3, 0.24, 0, 0.47, 0, f, 0.03);
+    blob(G.sphere, T.hTunic, 0.22, 0.24, 0.19, 0, 0.74, 0, f, 0.03);
+    detail(G.torus, T.hBelt, 0.22, 0.2, 0.1, 0, 0.62, 0, f).rotation.x = Math.PI / 2;
+    detail(G.box, T.gold, 0.07, 0.06, 0.03, 0, 0.62, 0.21, f);
+    rot(detail(G.box, T.hBelt, 0.05, 0.42, 0.42, 0, 0.75, 0, f), 0, 0, -0.65);
+    for (const sd of [-1, 1]) detail(G.sphere, T.gold, 0.035, 0.035, 0.03, sd * 0.13, 0.88, 0.14, f);
+    const q = rot(pivot(f, 0.12, 0.82, -0.22), -0.2, 0, -0.45);
+    blob(G.cyl, T.hBelt, 0.08, 0.36, 0.08, 0, 0, 0, q, 0.025);
+    for (const [ax, c] of [[-0.035, T.scarf], [0.035, T.white], [0, T.scarf]]) detail(G.cone, c, 0.035, 0.09, 0.02, ax, 0.24, 0, q);
+    blob(G.sphere, T.hSkin, 0.3, 0.29, 0.28, 0, 1.18, 0, f);
+    for (const sd of [-1, 1]) blob(G.sphere, T.hSkin, 0.05, 0.07, 0.04, sd * 0.29, 1.16, 0, f, 0.02);
+    blob(G.sphere, T.hHair, 0.32, 0.29, 0.31, 0, 1.25, -0.03, f);
+    for (const [x, r] of [[-0.16, 0.5], [-0.05, 0.15], [0.07, -0.2], [0.18, -0.55]]) rot(blob(G.sphere, T.hHair, 0.1, 0.13, 0.06, x, 1.36, 0.24, f, 0.025), 0.4, 0, r);
+    for (const sd of [-1, 1]) blob(G.sphere, T.hHair, 0.07, 0.16, 0.07, sd * 0.27, 1.12, 0.06, f, 0.025);
+    detail(G.torus, T.hBand, 0.31, 0.3, 0.12, 0, 1.31, -0.02, f).rotation.x = Math.PI / 2 + 0.25;
+    const tail = rot(pivot(f, 0, 1.36, -0.33), -0.45, 0, 0);
+    blob(G.sphere, T.hHair, 0.13, 0.13, 0.13, 0, 0, 0, tail, 0.03);
+    blob(G.sphere, T.hHair, 0.12, 0.26, 0.11, 0, -0.24, -0.06, tail, 0.03);
+    blob(G.sphere, T.hHairDark, 0.07, 0.1, 0.07, 0, -0.45, -0.08, tail, 0.02);
+    detail(G.torus, T.hBand, 0.09, 0.09, 0.12, 0, 0.06, 0, tail).rotation.x = Math.PI / 2;
+    for (const sd of [-1, 1]) {
+      const x = sd * 0.11, y = 1.16, z = 0.24, s = 0.075;
+      blob(G.sphere, T.white, s, s * 1.25, s * 0.6, x, y, z, f, 0.02);
+      detail(G.sphere, T.iris, s * 0.7, s * 0.85, s * 0.3, x, y - 0.008, z + s * 0.42, f);
+      detail(G.sphere, T.pupil, s * 0.38, s * 0.48, s * 0.2, x, y - 0.008, z + s * 0.55, f);
+      detail(G.sphere, T.shine, s * 0.22, s * 0.22, s * 0.1, x + s * 0.3, y + s * 0.35, z + s * 0.62, f);
+      rot(detail(G.box, T.pupil, 0.08, 0.018, 0.03, x + sd * 0.01, y + s * 1.2, z + 0.02, f), 0, 0, -sd * 0.2);
+      detail(G.sphere, T.pink, 0.045, 0.025, 0.015, sd * 0.19, 1.07, 0.23, f);
+    }
+    smile(f, 1.05, 0.27, 0.035, false);
+    for (const sd of [-1, 1]) {
+      const a = rot(pivot(f, sd * 0.2, 0.84, 0), -1.0, 0, sd * 0.35);
+      blob(G.sphere, T.hTunicDark, 0.06, 0.12, 0.06, 0, -0.08, 0, a, 0.02);
+      blob(G.sphere, T.hSkin, 0.055, 0.055, 0.055, 0, -0.2, 0, a, 0.02);
+    }
+    // ballesta: el material cambia según el arma del nivel
+    const bw = pivot(f, 0, 0.74, 0.28);
+    const stock = blob(G.box, M.bowTier[0], 0.07, 0.07, 0.42, 0, 0, 0.02, bw, 0.02);
+    const arc = new THREE.Mesh(G.smile, M.bowTier[0]); arc.scale.set(0.3, 0.12, 0.25); arc.rotation.x = -Math.PI / 2; arc.position.set(0, 0.02, 0.16); arc.castShadow = true; bw.add(arc);
+    const arcO = new THREE.Mesh(G.smile, T.outline); arcO.scale.set(1.08, 1.2, 1.25); arc.add(arcO);
+    detail(G.box, T.white, 0.6, 0.012, 0.012, 0, 0.02, 0.16, bw);
+    const tips = [];
+    for (const sd of [-1, 1]) tips.push(detail(G.sphere, M.bowTier[0], 0.035, 0.035, 0.035, sd * 0.3, 0.02, 0.16, bw));
+    detail(G.cyl, T.wood, 0.012, 0.36, 0.012, 0, 0.06, 0.1, bw).rotation.x = Math.PI / 2;
+    const gem = blob(G.sphere, M.bowTier[0], 0.045, 0.045, 0.045, 0, 0.06, -0.05, bw, 0.015);
+    f.scale.setScalar(1.15);
+    g.userData = { legL: legs[0], legR: legs[1], cape: capeP, bowParts: [stock, arc, ...tips], gem };
+    return g;
+  }
+  const heroMesh = makeHero();
+  scene.add(heroMesh);
 
   // texto de una puerta dibujado en una textura
   function gateLabelTexture(stat, op) {
@@ -1231,7 +1374,7 @@
   }
   let frameId = 0;
   // compartidos: no se liberan al quitar un objeto (incluye listas de materiales)
-  const SHARED_MATS = new Set(Object.values(M).flat()), SHARED_GEOS = new Set(Object.values(G));
+  const SHARED_MATS = new Set([...Object.values(M).flat(), ...Object.values(T)]), SHARED_GEOS = new Set(Object.values(G));
   function disposeMesh(m) {
     scene.remove(m);
     m.traverse(n => {
@@ -1273,10 +1416,18 @@
     });
     sync(monsters, makeMonster, (mo, m) => {
       const t = (mo.frozen > 0 ? time * 3 : time * (mo.dash ? 22 : 10)) + mo.phase, u = m.userData;
-      m.position.set(mo.x + (mo.windup > 0 ? Math.sin(time * 60) * 0.05 : 0), Math.abs(Math.sin(t * 0.8)) * 0.15, -mo.z);
+      const bob = mo.type === "hongo" ? mo.hopY : mo.type === "topo" ? 0 : Math.abs(Math.sin(t * 0.8)) * 0.15;
+      m.position.set(mo.x + (mo.windup > 0 ? Math.sin(time * 60) * 0.05 : 0), bob, -mo.z);
       m.rotation.x = mo.dash ? 0.35 : mo.windup > 0 ? -0.15 : 0;
-      u.legL.rotation.x = Math.sin(t) * 0.6; u.legR.rotation.x = -Math.sin(t) * 0.6;
-      u.armL.rotation.x = -Math.sin(t) * 0.8; u.armR.rotation.x = Math.sin(t) * 0.8;
+      if (u.legL) { u.legL.rotation.x = Math.sin(t) * 0.6; u.legR.rotation.x = -Math.sin(t) * 0.6; }
+      if (u.armL && u.armR) { u.armL.rotation.x = -Math.sin(t) * 0.8; u.armR.rotation.x = Math.sin(t) * 0.8; }
+      if (mo.type === "hongo" && mo.hopT <= 0) { u.legL.rotation.x = u.legR.rotation.x = 0; }
+      if (u.wings) {                                   // murciélago: vuela y agita las alas
+        u.fly.position.y = 0.5 + Math.sin(t * 0.5) * 0.12;
+        u.wings.forEach((w, i) => { w.rotation.z = (i ? -1 : 1) * (0.2 + Math.sin(t * 2.2) * 0.55); });
+      }
+      if (u.wob) { const k = Math.sin(t * 0.9) * 0.08; u.wob.scale.set(1 + k, 1 - k, 1 + k); }   // gelatina blandita
+      if (u.sling) u.sling.rotation.z = mo.charging > 0 ? -0.9 - Math.sin(time * 40) * 0.4 : -0.9;
       if (mo.flash > 0) u.body.emissive.setHex(0xffffff);
       else if (mo.frozen > 0) u.body.emissive.setHex(0x7fd4ff).multiplyScalar(0.85);
       else if (mo.windup > 0 || mo.dash) u.body.emissive.setHex(0xff2010).multiplyScalar(0.35 + 0.3 * Math.sin(time * 30));
@@ -1285,9 +1436,10 @@
     });
     sync(shots, sh => {
       const g = new THREE.Group();
-      const core = new THREE.Mesh(G.sphere, new THREE.MeshBasicMaterial({ color: 0xffffff }));
-      core.scale.setScalar(sh.big ? 0.2 : 0.14);
-      const glow = new THREE.Mesh(G.sphere, new THREE.MeshBasicMaterial({ color: sh.color, transparent: true, opacity: 0.55, depthWrite: false }));
+      // las piedritas del topo son de piedra con un brillo suave; las bolas de energía, blancas por dentro
+      const core = new THREE.Mesh(sh.pebble ? G.rock : G.sphere, sh.pebble ? T.stone : new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      core.scale.setScalar(sh.big ? 0.2 : sh.pebble ? 0.13 : 0.14);
+      const glow = new THREE.Mesh(G.sphere, new THREE.MeshBasicMaterial({ color: sh.color, transparent: true, opacity: sh.pebble ? 0.3 : 0.55, depthWrite: false }));
       glow.scale.setScalar(sh.big ? 0.4 : 0.3);
       const shadow = new THREE.Mesh(new THREE.CircleGeometry(1, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
       shadow.rotation.x = -Math.PI / 2; shadow.scale.setScalar(sh.big ? 0.35 : 0.25);
