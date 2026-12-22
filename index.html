@@ -115,11 +115,11 @@
   const ctx = canvas.getContext("2d");
   const ROAD_W = 4;          // medio ancho del camino (unidades de mundo)
   const FAR_Z = 44;          // distancia máxima visible
-  const SCROLL = 1.2;        // velocidad a la que avanza la heroína (y a la que pasa el suelo)
+  const SCROLL = 2.0;        // velocidad a la que avanza la heroína (y a la que pasa el suelo)
   // Los monstruos caminan sobre el suelo hacia la heroína: se acercan a la velocidad del
   // suelo más su propio paso (su velocidad + WALK_ADJ, siempre positivo), así siempre se
   // les ve andar hacia delante y no "de espaldas" cuando el suelo pasa más rápido que ellos.
-  const WALK_ADJ = -0.29;
+  const WALK_ADJ = -0.9;
   const FOG = [150, 182, 205];
 
   let W = 0, H = 0, DPR = 1, unitPx = 0;
@@ -151,7 +151,7 @@
   };
   // probabilidad de que salga cada enemigo nuevo (cuando ya está desbloqueado)
   const NEW_ODDS = [["hongo", 0.12], ["topo", 0.1], ["murcielago", 0.1], ["gelatina", 0.06]];
-  const HOP = { time: 0.5, wait: [0.3, 0.6], speed: 2.85, height: 0.8, side: 1.3 };
+  const HOP = { time: 0.5, wait: [0.3, 0.6], speed: 2.0, height: 0.8, side: 1.3 };
   // Los enemigos de más rango lanzan bolas de energía: se cargan (brillan) y salen
   // hacia donde está la heroína. Se esquivan moviéndose y se destruyen con flechas.
   const CASTERS = {
@@ -214,7 +214,7 @@
   let spaceHeld = false, touchFire = null, queuedShot = false, everFired = false;
   const LANE_GAP = 0.2, LANES_HIT = 5;
   // ajuste fino por nivel (el 9 salía más difícil que el 10 en las pruebas)
-  const LEVEL_HP_ADJ = [1, 1, 1, 1, 1, 1, 1, 1, 0.86, 1];
+  const LEVEL_HP_ADJ = [1, 1, 1, 1, 1, 1, 0.92, 1, 0.8, 0.8];
   const DIFF = { levelHp: 0.06, k: 0.68 };
   let hero, monsters, bullets, decor, gates, particles, texts;
   let kills, target, spawned, spawnTimer, gateTimer, decorTimer, time, shake, travel;
@@ -566,7 +566,7 @@
     hero.tx = Math.max(-ROAD_W + 0.5, Math.min(ROAD_W - 0.5, hero.tx));
     const prevX = hero.x;
     hero.x += (hero.tx - hero.x) * Math.min(1, dt * 14);
-    hero.walk += dt * (8 + Math.abs(hero.x - prevX) * 60);
+    hero.walk += dt * (5.5 * SCROLL + Math.abs(hero.x - prevX) * 60);
     hero.hurt = Math.max(0, hero.hurt - dt);
     shake = Math.max(0, shake - dt * 3);
 
